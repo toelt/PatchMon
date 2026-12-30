@@ -42,8 +42,8 @@ func newPatchRunRebootFixture(t *testing.T, policyDefault bool) *patchRunRebootF
 		hostID:     uuid.NewString(),
 		policyName: "policy-" + uuid.NewString(),
 	}
-	if _, err := d.Exec(ctx, `INSERT INTO hosts (id, friendly_name, os_type, os_version, updated_at, api_id, api_key, package_manager)
-		VALUES ($1, $1, 'ubuntu', '24.04', NOW(), $1, $1, 'apt')`, f.hostID); err != nil {
+	if _, err := d.Exec(ctx, `INSERT INTO hosts (id, friendly_name, os_type, os_version, updated_at, api_id, api_key, package_manager, agent_version)
+		VALUES ($1, $1, 'ubuntu', '24.04', NOW(), $1, $1, 'apt', $2)`, f.hostID, MinRebootAfterPatchAgentVersion); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -81,7 +81,7 @@ func newPatchRunRebootFixture(t *testing.T, policyDefault bool) *patchRunRebootF
 	return f
 }
 
-func (f *patchRunRebootFixture) trigger(t *testing.T, body map[string]interface{}) string {
+func (f *patchRunRebootFixture) triggerRequest(t *testing.T, body map[string]interface{}) *httptest.ResponseRecorder {
 	t.Helper()
 	if body == nil {
 		body = make(map[string]interface{})
@@ -98,6 +98,12 @@ func (f *patchRunRebootFixture) trigger(t *testing.T, body map[string]interface{
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	f.h.Trigger(rec, req)
+	return rec
+}
+
+func (f *patchRunRebootFixture) trigger(t *testing.T, body map[string]interface{}) string {
+	t.Helper()
+	rec := f.triggerRequest(t, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("trigger status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -113,7 +119,7 @@ func (f *patchRunRebootFixture) trigger(t *testing.T, body map[string]interface{
 	return resp.PatchRunID
 }
 
-func (f *patchRunRebootFixture) approve(t *testing.T, sourceRunID string, body map[string]interface{}) string {
+func (f *patchRunRebootFixture) approveRequest(t *testing.T, sourceRunID string, body map[string]interface{}) *httptest.ResponseRecorder {
 	t.Helper()
 	if body == nil {
 		body = make(map[string]interface{})
@@ -129,6 +135,12 @@ func (f *patchRunRebootFixture) approve(t *testing.T, sourceRunID string, body m
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
 	rec := httptest.NewRecorder()
 	f.h.ApproveRun(rec, req)
+	return rec
+}
+
+func (f *patchRunRebootFixture) approve(t *testing.T, sourceRunID string, body map[string]interface{}) string {
+	t.Helper()
+	rec := f.approveRequest(t, sourceRunID, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("approve status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -161,6 +173,22 @@ func (f *patchRunRebootFixture) setPolicyDefault(t *testing.T, value bool) {
 	if err := f.policies.Update(context.Background(), f.policyID, f.policyName, "", "immediate", nil, nil, nil, &value); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (f *patchRunRebootFixture) setHostMetadata(t *testing.T, osType string, packageManager, agentVersion *string) {
+	t.Helper()
+	if _, err := f.d.Exec(context.Background(), "UPDATE hosts SET os_type = $2, package_manager = $3, agent_version = $4 WHERE id = $1", f.hostID, osType, packageManager, agentVersion); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *patchRunRebootFixture) countRuns(t *testing.T) int {
+	t.Helper()
+	var count int
+	if err := f.d.RawQueryRow(context.Background(), "SELECT COUNT(*) FROM patch_runs WHERE host_id = $1", f.hostID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 func TestTriggerPersistsRebootAfterPatch(t *testing.T) {

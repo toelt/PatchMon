@@ -730,6 +730,10 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 		writeRunRequestError(w, e)
 		return
 	}
+	if e := rebootAfterPatchEligibilityError(host, rebootAfterPatch, false); e != nil {
+		writeRunRequestError(w, e)
+		return
+	}
 
 	var pkgName *string
 	if valRun.PackageName != nil {
@@ -1187,6 +1191,10 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		createOpts = &store.CreateRunOpts{}
 	}
 	createOpts.RebootAfterPatch = &rebootAfterPatch
+	if e := rebootAfterPatchEligibilityError(host, rebootAfterPatch, body.DryRun); e != nil {
+		writeRunRequestError(w, e)
+		return
+	}
 	runAt, schedMeta := h.patchPolicies.ComputeRunAtWithMeta(policy, orgTZ)
 	if schedMeta.Err != nil {
 		h.log.Warn("patching: fixed_time_utc parse failed - running immediately",
