@@ -1301,3 +1301,185 @@ describe("PatchWizard validation lifecycle", () => {
 		});
 	});
 });
+
+describe("PatchWizard reboot after patching", () => {
+	const REBOOT_HOSTS = HOSTS.slice(0, 2);
+	const PREVIEWS = {
+		h1: {
+			policy_name: "Alpha policy",
+			reboot_after_patch: true,
+			reboot_after_patch_supported: true,
+			reboot_after_patch_reason: "",
+		},
+		h2: {
+			policy_name: "Bravo policy",
+			reboot_after_patch: false,
+			reboot_after_patch_supported: true,
+			reboot_after_patch_reason: "",
+		},
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		patchingAPI.getPreviewRun.mockImplementation((hostId) =>
+			Promise.resolve(PREVIEWS[hostId]),
+		);
+		patchingAPI.trigger.mockImplementation((hostId) =>
+			Promise.resolve({
+				patch_run_id: `run-${hostId}`,
+				run_at: new Date().toISOString(),
+			}),
+		);
+		patchingAPI.approveRun.mockImplementation((runId) =>
+			Promise.resolve({
+				patch_run_id: `execution-${runId}`,
+				run_at: new Date().toISOString(),
+			}),
+		);
+	});
+
+	const renderTiming = () => renderWizard(REBOOT_HOSTS, { initialStep: 0 });
+	const rebootSelect = (hostName) =>
+		screen.getByRole("combobox", {
+			name: `Reboot after patching for ${hostName}`,
+		});
+	const bulkReboot = () =>
+		screen.getByRole("checkbox", {
+			name: "Reboot after patching for eligible hosts",
+		});
+	const goSubmit = async () => {
+		await clickAndSettle(screen.getByRole("button", { name: "Next" }));
+		if (screen.queryByText("How should this patch be released?")) {
+			await clickAndSettle(screen.getByRole("button", { name: "Next" }));
+		}
+		await waitFor(() => expect(confirmButton()).toBeInTheDocument());
+	};
+
+	it("supports per-host inheritance and a mixed bulk checkbox", async () => {
+		renderTiming();
+		const alpha = await screen.findByRole("combobox", {
+			name: "Reboot after patching for alpha",
+		});
+		const bravo = rebootSelect("bravo");
+		expect(alpha).toHaveValue("inherit");
+		expect(bravo).toHaveValue("inherit");
+		const bulk = bulkReboot();
+		await waitFor(() => expect(bulk.indeterminate).toBe(true));
+
+		fireEvent.change(bravo, { target: { value: "true" } });
+		await waitFor(() => expect(bulk.indeterminate).toBe(false));
+		expect(bulk).toBeChecked();
+		fireEvent.change(alpha, { target: { value: "false" } });
+		await waitFor(() => expect(bulk.indeterminate).toBe(true));
+
+		await clickAndSettle(bulk);
+		expect(alpha).toHaveValue("true");
+		expect(bravo).toHaveValue("true");
+		await clickAndSettle(bulk);
+		expect(alpha).toHaveValue("false");
+		expect(bravo).toHaveValue("false");
+		fireEvent.change(alpha, { target: { value: "inherit" } });
+		expect(alpha).toHaveValue("inherit");
+	});
+
+	it("shows a downtime warning only while reboot is enabled", async () => {
+		renderTiming();
+		const alpha = await screen.findByRole("combobox", {
+			name: "Reboot after patching for alpha",
+		});
+		expect(
+			screen.getByText(/may be unavailable while they restart/),
+		).toBeInTheDocument();
+		fireEvent.change(alpha, { target: { value: "false" } });
+		await waitFor(() =>
+			expect(
+				screen.queryByText(/may be unavailable while they restart/),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it("sends explicit trigger overrides", async () => {
+		renderTiming();
+		const alpha = await screen.findByRole("combobox", {
+			name: "Reboot after patching for alpha",
+		});
+		fireEvent.change(alpha, { target: { value: "false" } });
+		fireEvent.change(rebootSelect("bravo"), { target: { value: "true" } });
+		await goSubmit();
+		await clickAndSettle(confirmButton());
+		await waitFor(() => expect(patchingAPI.trigger).toHaveBeenCalledTimes(2));
+		const byHost = Object.fromEntries(
+			patchingAPI.trigger.mock.calls.map((call) => [call[0], call[4]]),
+		);
+		expect(byHost.h1.reboot_after_patch).toBe(false);
+		expect(byHost.h2.reboot_after_patch).toBe(true);
+	});
+
+	it("omits trigger values that inherit each host policy", async () => {
+		renderTiming();
+		await screen.findByRole("combobox", {
+			name: "Reboot after patching for alpha",
+		});
+		await goSubmit();
+		await clickAndSettle(confirmButton());
+		await waitFor(() => expect(patchingAPI.trigger).toHaveBeenCalledTimes(2));
+		for (const call of patchingAPI.trigger.mock.calls) {
+			expect(call[4]).not.toHaveProperty("reboot_after_patch");
+		}
+	});
+
+	it("sends explicit approval overrides", async () => {
+		renderWizard(REBOOT_HOSTS, {
+			mode: "approve",
+			patchType: "patch_package",
+			packageNames: ["curl"],
+			lockPackages: true,
+			validationRunIds: ["run-h1", "run-h2"],
+			packagesByRun: { "run-h1": ["curl"], "run-h2": ["curl"] },
+			initialStep: 0,
+		});
+		const alpha = await screen.findByRole("combobox", {
+			name: "Reboot after patching for alpha",
+		});
+		fireEvent.change(alpha, { target: { value: "false" } });
+		fireEvent.change(rebootSelect("bravo"), { target: { value: "true" } });
+		await goSubmit();
+		await clickAndSettle(confirmButton());
+		await waitFor(() =>
+			expect(patchingAPI.approveRun).toHaveBeenCalledTimes(2),
+		);
+		const byRun = Object.fromEntries(
+			patchingAPI.approveRun.mock.calls.map((call) => [call[0], call[1]]),
+		);
+		expect(byRun["run-h1"].reboot_after_patch).toBe(false);
+		expect(byRun["run-h2"].reboot_after_patch).toBe(true);
+	});
+
+	it("blocks an unsupported inherited opt-in instead of submitting it", async () => {
+		patchingAPI.getPreviewRun.mockImplementation((hostId) =>
+			Promise.resolve(
+				hostId === "h1"
+					? {
+							...PREVIEWS.h1,
+							reboot_after_patch_supported: false,
+							reboot_after_patch_reason: "Agent is too old",
+						}
+					: PREVIEWS[hostId],
+			),
+		);
+		renderTiming();
+		const alpha = await screen.findByRole("combobox", {
+			name: "Reboot after patching for alpha",
+		});
+		expect(alpha.querySelector('option[value="true"]').disabled).toBe(true);
+		expect(screen.getByText("Agent is too old")).toBeInTheDocument();
+		await goSubmit();
+		await clickAndSettle(confirmButton());
+		await waitFor(() =>
+			expect(
+				screen.getByText(/Reboot after patching is unavailable for alpha/),
+			).toBeInTheDocument(),
+		);
+		expect(patchingAPI.trigger).not.toHaveBeenCalled();
+	});
+});

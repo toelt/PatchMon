@@ -592,13 +592,22 @@ func (h *PatchingHandler) PreviewRun(w http.ResponseWriter, r *http.Request) {
 		policyID = policy.ID
 		patchDelayType = policy.PatchDelayType
 	}
+	rebootEligibilityErr := rebootAfterPatchEligibilityError(host, true, false)
+	rebootSupported := rebootEligibilityErr == nil
+	rebootReason := ""
+	if rebootEligibilityErr != nil {
+		rebootReason = fmt.Sprint(rebootEligibilityErr.Body["error"])
+	}
 	JSON(w, http.StatusOK, map[string]interface{}{
-		"host_id":          hostID,
-		"host_name":        hostName,
-		"run_at_iso":       runAt.UTC().Format(time.RFC3339),
-		"policy_name":      policyName,
-		"policy_id":        policyID,
-		"patch_delay_type": patchDelayType,
+		"host_id":                      hostID,
+		"host_name":                    hostName,
+		"run_at_iso":                   runAt.UTC().Format(time.RFC3339),
+		"policy_name":                  policyName,
+		"policy_id":                    policyID,
+		"patch_delay_type":             patchDelayType,
+		"reboot_after_patch":           policy != nil && policy.RebootAfterPatch,
+		"reboot_after_patch_supported": rebootSupported,
+		"reboot_after_patch_reason":    rebootReason,
 	})
 }
 

@@ -79,6 +79,25 @@ const stillRunningRow = (patchRunId) => ({
 
 const isWindowsTarget = (target) => isWindowsOs(target?.osType);
 
+const getRebootAfterPatchValue = (override, preview) => {
+	if (typeof override === "boolean") return override;
+	return preview?.reboot_after_patch === true;
+};
+
+const isRebootAfterPatchBlocked = (override, preview) => {
+	if (!getRebootAfterPatchValue(override, preview)) return false;
+	// Explicit opt-in requires confirmed eligibility. An inherited opt-in is
+	// blocked only when the preview positively reports it as unsupported;
+	// otherwise the server remains authoritative and applies its own gate.
+	if (typeof override === "boolean") {
+		return preview?.reboot_after_patch_supported !== true;
+	}
+	return preview ? preview.reboot_after_patch_supported !== true : false;
+};
+
+const rebootAfterPatchBody = (override) =>
+	typeof override === "boolean" ? { reboot_after_patch: override } : {};
+
 // Verb used across the outcome UI so approval and patch flows read right.
 const submitVerbFor = (mode) => (mode === "approval" ? "submitted" : "queued");
 
@@ -435,6 +454,7 @@ export default function PatchWizard({
 		setError(null);
 		setExpandedDepsByTarget({});
 		setPolicyOverrides({});
+		setRebootOverrides({});
 		setApprovalDecision("approve_now");
 		setWindowsScope(DEFAULT_WINDOWS_SCOPE);
 		setSubmitResultByTarget({});
@@ -507,6 +527,17 @@ export default function PatchWizard({
 	const [expandedOutput, setExpandedOutput] = useState(null);
 	// Per-target policy override: targetId -> "default" | policyId | "immediate"
 	const [policyOverrides, setPolicyOverrides] = useState({});
+	// Per-target reboot choice: absent = inherit policy, boolean = explicit override.
+	const [rebootOverrides, setRebootOverrides] = useState({});
+	useEffect(() => {
+		setRebootOverrides((prev) => {
+			const next = {};
+			for (const id of selectedTargetIds) {
+				if (typeof prev[id] === "boolean") next[id] = prev[id];
+			}
+			return next;
+		});
+	}, [selectedTargetIds]);
 	// Per-target: which rows have dependencies expanded in the Submit step
 	const [expandedDepsByTarget, setExpandedDepsByTarget] = useState({});
 	// Per-target outcome of the submit attempts:
@@ -715,6 +746,31 @@ export default function PatchWizard({
 		return map;
 	}, [previewQueries, previewHostIds, selectedTargets]);
 
+	const rebootEligibleTargets = useMemo(
+		() =>
+			selectedTargets.filter(
+				(t) => previewByTarget[t.id]?.reboot_after_patch_supported === true,
+			),
+		[selectedTargets, previewByTarget],
+	);
+	const rebootBulkValues = rebootEligibleTargets.map((t) =>
+		getRebootAfterPatchValue(rebootOverrides[t.id], previewByTarget[t.id]),
+	);
+	const rebootBulkChecked =
+		rebootBulkValues.length > 0 && rebootBulkValues.every(Boolean);
+	const rebootBulkMixed =
+		rebootBulkValues.length > 1 &&
+		rebootBulkValues.some((value) => value !== rebootBulkValues[0]);
+	const rebootBulkRef = useRef(null);
+	useEffect(() => {
+		if (rebootBulkRef.current) {
+			rebootBulkRef.current.indeterminate = rebootBulkMixed;
+		}
+	}, [rebootBulkMixed]);
+	const hasRebootDowntime = selectedTargets.some((t) =>
+		getRebootAfterPatchValue(rebootOverrides[t.id], previewByTarget[t.id]),
+	);
+
 	// selectedPkgs is what the user actually wants to patch (after the Select
 	// Packages step has had a chance to trim the list). For callers that
 	// don't expose that step (single-package flows, patch_all, approve) it
@@ -885,6 +941,7 @@ export default function PatchWizard({
 					// Send only the packages this host actually has outdated —
 					// the wizard already knows from host discovery, so there's
 					// no point asking a host to dry-run packages it doesn't have.
+					const rebootBody = rebootAfterPatchBody(rebootOverrides[target.id]);
 					const res = isPatchAll
 						? await patchingAPI.trigger(
 								target.hostId,
@@ -893,6 +950,7 @@ export default function PatchWizard({
 								null,
 								{
 									dry_run: true,
+									...rebootBody,
 									...windowsScopeBody(target),
 								},
 							)
@@ -901,7 +959,7 @@ export default function PatchWizard({
 								"patch_package",
 								null,
 								packagesForTarget(target),
-								{ dry_run: true },
+								{ dry_run: true, ...rebootBody },
 							);
 					runId = res?.patch_run_id;
 					if (signal.aborted) {
@@ -1002,10 +1060,40 @@ export default function PatchWizard({
 			finishAndClose(submitResultByTarget);
 			return;
 		}
+		const blockedRebootTarget = pending.find((target) =>
+			isRebootAfterPatchBlocked(
+				rebootOverrides[target.id],
+				previewByTarget[target.id],
+			),
+		);
+		if (blockedRebootTarget) {
+			const hostLabel =
+				blockedRebootTarget.friendly_name ||
+				blockedRebootTarget.hostname ||
+				blockedRebootTarget.hostId;
+			setError(
+				`Reboot after patching is unavailable for ${hostLabel}. Choose "Do not reboot" or use a disabled policy default.`,
+			);
+			return;
+		}
+		if (
+			userChoseSubmit &&
+			pending.some(
+				(target) =>
+					reusableRunId(target) &&
+					typeof rebootOverrides[target.id] === "boolean",
+			)
+		) {
+			setError(
+				"Existing validation runs keep their saved reboot choice when submitted for approval. Use the policy default, or approve now to override it.",
+			);
+			return;
+		}
 
 		// One target, one request. Throws on failure so the caller records the
 		// target as failed and carries on with the rest of the batch.
 		const submitTarget = async (target) => {
+			const rebootBody = rebootAfterPatchBody(rebootOverrides[target.id]);
 			if (userChoseSubmit) {
 				// Reuse an existing pending validation run when we have one —
 				// otherwise we'd leave two pending rows on the same host (one
@@ -1025,7 +1113,11 @@ export default function PatchWizard({
 					patchType,
 					null,
 					isPatchAll ? null : packagesForTarget(target),
-					{ pending_approval: true, ...windowsScopeBody(target) },
+					{
+						pending_approval: true,
+						...rebootBody,
+						...windowsScopeBody(target),
+					},
 				);
 				if (!response?.patch_run_id) {
 					throw new Error("The server did not return a run for this host");
@@ -1039,8 +1131,10 @@ export default function PatchWizard({
 			// policy ID) is silently ignored. Only send the override on the
 			// wire when it actually does something — sending "default" was a
 			// no-op but looked like an instruction.
-			const overrideBody =
-				override === "immediate" ? { schedule_override: "immediate" } : {};
+			const overrideBody = {
+				...(override === "immediate" ? { schedule_override: "immediate" } : {}),
+				...rebootBody,
+			};
 
 			let response;
 			if (isApprove) {
@@ -2027,6 +2121,61 @@ export default function PatchWizard({
 								</div>
 							)}
 
+							{selectedTargets.length > 1 && (
+								<div className="rounded-lg border border-secondary-200 dark:border-secondary-600 px-3 py-2 bg-white dark:bg-secondary-800">
+									<div className="flex items-center gap-2">
+										<input
+											ref={rebootBulkRef}
+											id="wizard-reboot-bulk"
+											type="checkbox"
+											checked={rebootBulkChecked}
+											disabled={rebootEligibleTargets.length === 0}
+											onChange={(e) => {
+												const nextValue = e.target.checked;
+												setRebootOverrides((prev) => {
+													const next = { ...prev };
+													for (const target of rebootEligibleTargets) {
+														next[target.id] = nextValue;
+													}
+													return next;
+												});
+											}}
+											className="h-4 w-4 rounded border-secondary-300 text-primary-600 focus:ring-primary-500"
+										/>
+										<label
+											htmlFor="wizard-reboot-bulk"
+											className="text-sm font-medium text-secondary-700 dark:text-secondary-300"
+										>
+											Reboot after patching for eligible hosts
+										</label>
+										<span className="text-xs text-secondary-500 dark:text-secondary-400">
+											{rebootBulkMixed
+												? "Mixed"
+												: rebootBulkChecked
+													? "All enabled"
+													: "All disabled"}
+										</span>
+									</div>
+									<p className="mt-1 text-xs text-secondary-500 dark:text-secondary-400">
+										Bulk changes apply only to eligible hosts. Per-host choices
+										can inherit the policy default or explicitly override it.
+									</p>
+								</div>
+							)}
+							{hasRebootDowntime && (
+								<div
+									role="alert"
+									className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 p-3"
+								>
+									<AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+									<p className="text-sm text-amber-700 dark:text-amber-300">
+										Hosts with reboot enabled will restart after a successful
+										patch and may be unavailable while they restart. Dry runs
+										never reboot.
+									</p>
+								</div>
+							)}
+
 							{selectedTargets.map((target) => {
 								const preview = previewByTarget[target.id];
 								const override = policyOverrides[target.id] || "default";
@@ -2040,6 +2189,17 @@ export default function PatchWizard({
 												: "\u2014";
 								const hostLabel =
 									target.friendly_name || target.hostname || target.hostId;
+								const rebootOverride = rebootOverrides[target.id];
+								const rebootValue = getRebootAfterPatchValue(
+									rebootOverride,
+									preview,
+								);
+								const rebootSupported =
+									preview?.reboot_after_patch_supported === true;
+								const rebootBlocked = isRebootAfterPatchBlocked(
+									rebootOverride,
+									preview,
+								);
 								return (
 									<div
 										key={target.id}
@@ -2089,6 +2249,61 @@ export default function PatchWizard({
 														<p className="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400">
 															To use a different policy, change the host's
 															assigned policy in Patching → Policies.
+														</p>
+													)}
+												</div>
+												<div className="flex-1 min-w-[12rem]">
+													<label
+														htmlFor={`reboot-${target.id}`}
+														className="block text-xs font-medium text-secondary-500 dark:text-secondary-400 mb-1"
+													>
+														Reboot after patching
+													</label>
+													<select
+														id={`reboot-${target.id}`}
+														aria-label={`Reboot after patching for ${hostLabel}`}
+														value={
+															typeof rebootOverride === "boolean"
+																? String(rebootOverride)
+																: "inherit"
+														}
+														onChange={(e) => {
+															const nextValue = e.target.value;
+															setRebootOverrides((prev) => {
+																const next = { ...prev };
+																if (nextValue === "inherit") {
+																	delete next[target.id];
+																} else {
+																	next[target.id] = nextValue === "true";
+																}
+																return next;
+															});
+														}}
+														className="w-full text-sm rounded border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-white py-1 px-2"
+													>
+														<option value="inherit">
+															{preview
+																? `Policy default (${preview.reboot_after_patch ? "on" : "off"})`
+																: "Policy default"}
+														</option>
+														<option value="true" disabled={!rebootSupported}>
+															Reboot
+														</option>
+														<option value="false">Do not reboot</option>
+													</select>
+													<p className="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400">
+														{rebootValue ? "Enabled" : "Disabled"}
+														{typeof rebootOverride === "boolean"
+															? " (override)"
+															: " (policy default)"}
+													</p>
+													{rebootBlocked && (
+														<p
+															role="alert"
+															className="mt-1 text-[11px] text-amber-700 dark:text-amber-400"
+														>
+															{preview?.reboot_after_patch_reason ||
+																"Reboot support could not be confirmed for this host."}
 														</p>
 													)}
 												</div>
@@ -2358,6 +2573,20 @@ export default function PatchWizard({
 								</div>
 							)}
 
+							{hasRebootDowntime && (
+								<div
+									role="alert"
+									className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700"
+								>
+									<AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+									<p className="text-sm text-amber-700 dark:text-amber-300">
+										Hosts with reboot enabled will restart after a successful
+										patch and may be unavailable while they restart. Dry runs
+										never reboot.
+									</p>
+								</div>
+							)}
+
 							{lockPackages && selectedPkgs.length > 0 && !isPatchAll && (
 								<p className="text-xs text-secondary-500 dark:text-secondary-400 italic">
 									Packages are fixed for this action and cannot be edited here.
@@ -2416,6 +2645,15 @@ export default function PatchWizard({
 
 								const hostLabel =
 									target.friendly_name || target.hostname || target.hostId;
+								const rebootOverride = rebootOverrides[target.id];
+								const rebootValue = getRebootAfterPatchValue(
+									rebootOverride,
+									preview,
+								);
+								const rebootBlocked = isRebootAfterPatchBlocked(
+									rebootOverride,
+									preview,
+								);
 
 								return (
 									<div
@@ -2609,6 +2847,26 @@ export default function PatchWizard({
 																? `Host policy: ${preview.policy_name}`
 																: "Host policy: Default"}
 													</p>
+												</div>
+												<div className="flex-1 min-w-[12rem]">
+													<p className="text-xs font-medium text-secondary-500 dark:text-secondary-400 mb-1">
+														Reboot after patching
+													</p>
+													<p className="text-sm text-secondary-800 dark:text-secondary-200">
+														{rebootValue ? "Enabled" : "Disabled"}
+														{typeof rebootOverride === "boolean"
+															? " (override)"
+															: " (policy default)"}
+													</p>
+													{rebootBlocked && (
+														<p
+															role="alert"
+															className="mt-1 text-[11px] text-amber-700 dark:text-amber-400"
+														>
+															{preview?.reboot_after_patch_reason ||
+																"Reboot support could not be confirmed for this host."}
+														</p>
+													)}
 												</div>
 												<div className="shrink-0">
 													<p className="text-xs font-medium text-secondary-500 dark:text-secondary-400 mb-1 flex items-center gap-1">
