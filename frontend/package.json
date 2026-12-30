@@ -21,7 +21,7 @@
 		"@tanstack/react-query": "^5.105.0",
 		"@xterm/addon-fit": "^0.11.0",
 		"@xterm/xterm": "^6.0.0",
-		"axios": "^1.21.0",
+		"axios": "^1.23.0",
 		"canvas-confetti": "^1.9.4",
 		"chart.js": "4.6.1",
 		"clsx": "2.1.1",
@@ -34,7 +34,7 @@
 		"react-icons": "^5.6.0",
 		"react-is": "18.3.1",
 		"react-markdown": "9.1.0",
-		"react-router-dom": "6.30.6",
+		"react-router-dom": "7.18.8",
 		"recharts": "2.15.4",
 		"remark-gfm": "^4.0.1"
 	},
