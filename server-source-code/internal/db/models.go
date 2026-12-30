@@ -536,6 +536,7 @@ type PatchRun struct {
 	RebootRequired        *bool            `json:"reboot_required"`
 	WindowsIncludeUpdates *bool            `json:"windows_include_updates"`
 	WindowsIncludeApps    *bool            `json:"windows_include_apps"`
+	RebootAfterPatch      bool             `json:"reboot_after_patch"`
 }
 
 type PatchRunItem struct {

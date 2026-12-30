@@ -797,7 +797,8 @@ CREATE TABLE IF NOT EXISTS patch_runs (
     updated_at TIMESTAMP(3) NOT NULL,
     reboot_required BOOLEAN,
     windows_include_updates BOOLEAN,
-    windows_include_apps BOOLEAN
+    windows_include_apps BOOLEAN,
+    reboot_after_patch BOOLEAN NOT NULL DEFAULT false
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS patch_runs_one_active_per_host

@@ -497,6 +497,8 @@ type CreateRunOpts struct {
 	Items                 []NewPatchRunItem
 	WindowsIncludeUpdates *bool
 	WindowsIncludeApps    *bool
+	// RebootAfterPatch is nil by default, which preserves the database default of false.
+	RebootAfterPatch *bool
 }
 
 // ErrHostHasActivePatchRun is returned when a host already has a queued,
@@ -620,12 +622,13 @@ func newCreatePatchRunParams(id, hostID, jobID, patchType string, packageName *s
 	}
 	var validationRunID *string
 	var approvedByUserID *string
-	var includeUpdates, includeApps *bool
+	var includeUpdates, includeApps, rebootAfterPatch *bool
 	if opts != nil {
 		validationRunID = opts.ValidationRunID
 		approvedByUserID = opts.ApprovedByUserID
 		includeUpdates = opts.WindowsIncludeUpdates
 		includeApps = opts.WindowsIncludeApps
+		rebootAfterPatch = opts.RebootAfterPatch
 	}
 	return db.CreatePatchRunParams{
 		ID:                    id,
@@ -646,6 +649,7 @@ func newCreatePatchRunParams(id, hostID, jobID, patchType string, packageName *s
 		ApprovedByUserID:      approvedByUserID,
 		WindowsIncludeUpdates: includeUpdates,
 		WindowsIncludeApps:    includeApps,
+		RebootAfterPatch:      rebootAfterPatch,
 	}, nil
 }
 
