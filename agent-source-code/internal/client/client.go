@@ -4,6 +4,7 @@ package client
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -452,6 +453,44 @@ func (c *Client) SendPatchFinal(ctx context.Context, patchRunID, stage, output, 
 	}
 	url := fmt.Sprintf("%s/api/%s/patching/runs/%s/output", c.config.PatchmonServer, c.config.APIVersion, patchRunID)
 	return c.postPatchJSON(ctx, url, body, "patch output")
+}
+
+// PatchCompletionAck is the server's authoritative response to a completed
+// report. Missing fields in an older server's response fail closed to false.
+type PatchCompletionAck struct {
+	Completed        bool `json:"completed"`
+	RebootAfterPatch bool `json:"reboot_after_patch"`
+}
+
+// SendPatchCompleted reports a successful real patch run and returns the
+// server's confirmation of its terminal state and saved reboot preference.
+func (c *Client) SendPatchCompleted(ctx context.Context, patchRunID, output string, rebootRequired *bool) (PatchCompletionAck, error) {
+	var ack PatchCompletionAck
+	body := map[string]interface{}{"stage": "completed"}
+	if output != "" {
+		body["output"] = output
+	}
+	if rebootRequired != nil {
+		body["reboot_required"] = *rebootRequired
+	}
+	url := fmt.Sprintf("%s/api/%s/patching/runs/%s/output", c.config.PatchmonServer, c.config.APIVersion, patchRunID)
+	resp, err := c.client.R().
+		SetContext(ctx).
+		SetHeader("Content-Type", "application/json").
+		SetHeader("X-API-ID", c.credentials.APIID).
+		SetHeader("X-API-KEY", c.credentials.APIKey).
+		SetBody(body).
+		Post(url)
+	if err != nil {
+		return ack, fmt.Errorf("patch completion request failed: %w", err)
+	}
+	if resp.StatusCode() != 200 {
+		return ack, fmt.Errorf("patch completion request failed with status %d: %s", resp.StatusCode(), truncateResponse(resp.String(), 200))
+	}
+	if err := json.Unmarshal(resp.Body(), &ack); err != nil {
+		return ack, fmt.Errorf("decode patch completion response: %w", err)
+	}
+	return ack, nil
 }
 
 // SendPatchRunItems reports per-update and per-app results for a patch run.

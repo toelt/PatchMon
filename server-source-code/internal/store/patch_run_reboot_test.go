@@ -142,3 +142,114 @@ func TestPatchRunRebootAfterPatchSurvivesPolicyEdits(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchRunCompletionStopRaceAndExpectedDisconnect(t *testing.T) {
+	d := pgtest.Open(t)
+	ctx := context.Background()
+	runs := NewPatchRunsStore(d)
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		hostID := uuid.NewString()
+		runID := uuid.NewString()
+		if _, err := d.Exec(ctx, `INSERT INTO hosts (id, friendly_name, os_type, os_version, updated_at, api_id, api_key)
+			VALUES ($1, $1, 'ubuntu', '24.04', NOW(), $1, $1)`, hostID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = d.Exec(context.Background(), "DELETE FROM patch_runs WHERE id = $1", runID)
+			_, _ = d.Exec(context.Background(), "DELETE FROM hosts WHERE id = $1", hostID)
+		})
+		value := true
+		if _, err := runs.CreateRun(ctx, runID, hostID, "job-"+runID, "patch_all", nil, nil, nil, false, nil, nil, nil, nil, &CreateRunOpts{RebootAfterPatch: &value}); err != nil {
+			t.Fatal(err)
+		}
+		return hostID, runID
+	}
+
+	t.Run("cancel before completion wins", func(t *testing.T) {
+		_, runID := setup(t)
+		rows, err := runs.Cancel(ctx, runID, "stop first")
+		if err != nil || rows != 1 {
+			t.Fatalf("cancel rows/error = %d/%v, want 1/nil", rows, err)
+		}
+		ended, err := runs.UpdateOutput(ctx, runID, "ubuntu", "completed", "done", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ended {
+			t.Fatal("late completion reported ended=true after cancellation")
+		}
+		run, err := runs.GetByID(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != "cancelled" {
+			t.Fatalf("status = %q, want cancelled", run.Status)
+		}
+	})
+
+	t.Run("completion before cancel wins", func(t *testing.T) {
+		_, runID := setup(t)
+		ended, err := runs.UpdateOutput(ctx, runID, "ubuntu", "completed", "done", "")
+		if err != nil || !ended {
+			t.Fatalf("completion ended/error = %t/%v, want true/nil", ended, err)
+		}
+		rows, err := runs.Cancel(ctx, runID, "stop second")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows != 0 {
+			t.Fatalf("late cancel rows = %d, want 0", rows)
+		}
+		run, err := runs.GetByID(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != "completed" {
+			t.Fatalf("status = %q, want completed", run.Status)
+		}
+	})
+
+	t.Run("expected disconnect preserves completion", func(t *testing.T) {
+		hostID, runID := setup(t)
+		ended, err := runs.UpdateOutput(ctx, runID, "ubuntu", "completed", "done", "")
+		if err != nil || !ended {
+			t.Fatalf("completion ended/error = %t/%v, want true/nil", ended, err)
+		}
+		count, err := runs.MarkRunsAgentDisconnected(ctx, hostID, "expected reboot disconnect")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("disconnect changed %d completed runs, want 0", count)
+		}
+		run, err := runs.GetByID(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != "completed" {
+			t.Fatalf("status = %q, want completed", run.Status)
+		}
+	})
+
+	t.Run("running disconnect control", func(t *testing.T) {
+		hostID, runID := setup(t)
+		if err := runs.MarkDispatched(ctx, runID); err != nil {
+			t.Fatal(err)
+		}
+		count, err := runs.MarkRunsAgentDisconnected(ctx, hostID, "unexpected disconnect")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("disconnect changed %d running runs, want 1", count)
+		}
+		run, err := runs.GetByID(ctx, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != "agent_disconnected" {
+			t.Fatalf("status = %q, want agent_disconnected", run.Status)
+		}
+	})
+}

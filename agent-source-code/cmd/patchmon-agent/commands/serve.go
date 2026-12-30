@@ -516,7 +516,7 @@ func runServiceLoop(stopCh <-chan struct{}) error {
 					if runtime.GOOS == "windows" {
 						err = runPatchWindows(msg.patchRunID, msg.windowsPatch, msg.patchParseError)
 					} else {
-						err = runPatch(msg.patchRunID, msg.patchType, msg.packageNames, msg.dryRun)
+						err = runPatch(msg.patchRunID, msg.patchType, msg.packageNames, msg.dryRun, msg.rebootAfterPatch)
 					}
 					switch {
 					case errors.Is(err, errPatchRunStopped):
@@ -1425,13 +1425,14 @@ type wsMsg struct {
 	sshProxyCols       int    // Terminal columns
 	sshProxyRows       int    // Terminal rows
 	// run_patch fields
-	patchRunID      string
-	patchType       string
-	packageNames    []string
-	dryRun          bool
-	windowsPatch    packages.WindowsPatchRequest
-	patchParseError string
-	sshProxyData    string // SSH input data
+	patchRunID       string
+	patchType        string
+	packageNames     []string
+	dryRun           bool
+	rebootAfterPatch bool
+	windowsPatch     packages.WindowsPatchRequest
+	patchParseError  string
+	sshProxyData     string // SSH input data
 	// RDP proxy fields
 	rdpProxySessionID string // Unique session ID for RDP proxy
 	rdpProxyHost      string // RDP target host (default localhost)
@@ -1935,14 +1936,15 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 			Rows       int    `json:"rows"`        // Terminal rows
 			Data       string `json:"data"`        // SSH input data
 			// run_patch fields
-			PatchRunID     string                        `json:"patch_run_id"`
-			PatchType      string                        `json:"patch_type"`
-			PackageName    string                        `json:"package_name"`
-			PackageNames   []string                      `json:"package_names"`
-			DryRun         bool                          `json:"dry_run"`
-			Targets        []packages.WindowsPatchTarget `json:"targets"`
-			IncludeUpdates *bool                         `json:"include_updates"`
-			IncludeApps    *bool                         `json:"include_apps"`
+			PatchRunID       string                        `json:"patch_run_id"`
+			PatchType        string                        `json:"patch_type"`
+			PackageName      string                        `json:"package_name"`
+			PackageNames     []string                      `json:"package_names"`
+			DryRun           bool                          `json:"dry_run"`
+			RebootAfterPatch bool                          `json:"reboot_after_patch"`
+			Targets          []packages.WindowsPatchTarget `json:"targets"`
+			IncludeUpdates   *bool                         `json:"include_updates"`
+			IncludeApps      *bool                         `json:"include_apps"`
 		}
 		if err := json.Unmarshal(data, &payload); err != nil {
 			logger.WithError(err).WithField("message_bytes", len(data)).Warn("Failed to parse WebSocket message")
@@ -2039,11 +2041,12 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 				"dry_run":       payload.DryRun,
 			})).Info("run_patch received")
 			dispatchWSMessage(out, wsMsg{
-				kind:         "run_patch",
-				patchRunID:   payload.PatchRunID,
-				patchType:    patchType,
-				packageNames: packageNames,
-				dryRun:       payload.DryRun,
+				kind:             "run_patch",
+				patchRunID:       payload.PatchRunID,
+				patchType:        patchType,
+				packageNames:     packageNames,
+				dryRun:           payload.DryRun,
+				rebootAfterPatch: payload.RebootAfterPatch,
 			})
 		case "compliance_scan":
 			// Validate profile ID to prevent command injection
@@ -2646,7 +2649,8 @@ func patchTypeRefusal(pkgManager, patchType string, dryRun bool) string {
 // runPatch runs package manager update and upgrade (patch_all) or install (patch_package).
 // Supports apt-get (Debian/Ubuntu), dnf, yum (RHEL-based), pkg (FreeBSD), pacman (Arch),
 // apk (Alpine) and zypper (openSUSE, SLES). When dryRun is true, simulates and sends dry_run_completed instead of completed.
-func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool) error {
+func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, rebootAfterPatch ...bool) error {
+	rebootRequested := len(rebootAfterPatch) > 0 && rebootAfterPatch[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
@@ -2670,6 +2674,22 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool) 
 	if msg := patchTypeRefusal(pkgManager, patchType, dryRun); msg != "" {
 		_ = httpClient.SendPatchOutput(ctx, patchRunID, "failed", "", msg)
 		return errors.New(msg)
+	}
+	if rebootRequested && !dryRun {
+		osType, _, preflightErr := system.New(logger).DetectOS()
+		if preflightErr == nil {
+			preflightErr = ubuntuRebootPreflightError(osType, pkgManager)
+		}
+		if preflightErr == nil {
+			if _, err := exec.LookPath("systemctl"); err != nil {
+				preflightErr = fmt.Errorf("systemctl not found: %w", err)
+			}
+		}
+		if preflightErr != nil {
+			errMsg := fmt.Sprintf("reboot after patching preflight failed: %v", preflightErr)
+			_ = httpClient.SendPatchOutput(ctx, patchRunID, "failed", "", errMsg)
+			return errors.New(errMsg)
+		}
 	}
 
 	ucsUpgrade := pkgManager == "apt" && patchType == "patch_all" && packages.IsUCS()
@@ -2949,6 +2969,7 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool) 
 	// ctx (from stop) still allows the cancellation record to reach the server.
 	finalCtx, finalCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer finalCancel()
+	var completionAck client.PatchCompletionAck
 
 	switch {
 	case wasStopped:
@@ -2965,9 +2986,16 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool) 
 		if dryRun {
 			stage = "dry_run_completed"
 		}
-		if err := httpClient.SendPatchOutput(finalCtx, patchRunID, stage, fullOutput.String(), ""); err != nil {
-			logger.WithError(err).Warn("Failed to send patch output to server")
-			return err
+		var sendErr error
+		if !dryRun && pkgManager == "apt" {
+			rebootRequired, _ := system.New(logger).CheckRebootRequired()
+			completionAck, sendErr = httpClient.SendPatchCompleted(finalCtx, patchRunID, fullOutput.String(), &rebootRequired)
+		} else {
+			sendErr = httpClient.SendPatchOutput(finalCtx, patchRunID, stage, fullOutput.String(), "")
+		}
+		if sendErr != nil {
+			logger.WithError(sendErr).Warn("Failed to send patch output to server")
+			return sendErr
 		}
 	}
 
@@ -2989,10 +3017,9 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool) 
 		}
 	}
 
-	if wasStopped {
-		return errPatchRunStopped
-	}
-	return nil
+	rebootCtx, rebootCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer rebootCancel()
+	return maybeRebootAfterPatch(rebootCtx, patchRunID, dryRun, wasStopped, stepErr, rebootRequested, completionAck, nil)
 }
 
 // The final stage gets its own deadline, started after the run: a run lasts far longer.

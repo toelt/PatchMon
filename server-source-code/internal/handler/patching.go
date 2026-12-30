@@ -421,7 +421,21 @@ func (h *PatchingHandler) ServePatchOutput(w http.ResponseWriter, r *http.Reques
 			})
 		}
 	}
-	JSON(w, http.StatusOK, map[string]bool{"ok": true})
+	response := map[string]interface{}{
+		"ok":                 true,
+		"completed":          false,
+		"reboot_after_patch": run.RebootAfterPatch,
+	}
+	if body.Stage == "completed" && ended {
+		latest, loadErr := h.patchRuns.GetByID(r.Context(), patchRunID)
+		if loadErr != nil {
+			h.log.Error("patching: failed to confirm completed run", "patch_run_id", patchRunID, "error", loadErr)
+		} else if latest != nil {
+			response["completed"] = latest.Status == "completed"
+			response["reboot_after_patch"] = latest.RebootAfterPatch
+		}
+	}
+	JSON(w, http.StatusOK, response)
 }
 
 // notifiesRunEnd reports whether a terminal report should notify; a replay against a finished run must not.
