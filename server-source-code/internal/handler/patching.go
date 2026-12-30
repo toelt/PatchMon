@@ -712,13 +712,15 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse optional body for schedule_override.
+	// Parse optional body for schedule_override and reboot_after_patch.
 	var body struct {
 		ScheduleOverride string `json:"schedule_override"`
+		RebootAfterPatch *bool  `json:"reboot_after_patch"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
+	rebootAfterPatch := resolveApprovalRebootAfterPatch(body.RebootAfterPatch, valRun)
 
 	host, ok := loadHost(w, r, h.hosts, valRun.HostID)
 	if !ok {
@@ -770,6 +772,10 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if approveOpts == nil {
+		approveOpts = &store.CreateRunOpts{}
+	}
+	approveOpts.RebootAfterPatch = &rebootAfterPatch
 
 	// Compute policy and delay.
 	orgTZ := h.resolveOrgTimezone(r.Context())
@@ -1092,6 +1098,7 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		// for any patch_type (including patch_all, which cannot dry-run).
 		PendingApproval  bool          `json:"pending_approval"`
 		ScheduleOverride string        `json:"schedule_override"` // "immediate" to bypass policy delay
+		RebootAfterPatch *bool         `json:"reboot_after_patch"`
 		WindowsScope     *windowsScope `json:"windows_scope"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -1175,6 +1182,11 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 
 	orgTZ := h.resolveOrgTimezone(r.Context())
 	policy, _ := h.patchPolicies.ResolveEffectivePolicy(r.Context(), body.HostID)
+	rebootAfterPatch := resolveTriggerRebootAfterPatch(body.RebootAfterPatch, policy)
+	if createOpts == nil {
+		createOpts = &store.CreateRunOpts{}
+	}
+	createOpts.RebootAfterPatch = &rebootAfterPatch
 	runAt, schedMeta := h.patchPolicies.ComputeRunAtWithMeta(policy, orgTZ)
 	if schedMeta.Err != nil {
 		h.log.Warn("patching: fixed_time_utc parse failed - running immediately",
