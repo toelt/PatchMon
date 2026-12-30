@@ -906,10 +906,11 @@ type runPatchTarget struct {
 
 func buildRunPatchMessage(p RunPatchPayload, run *db.GetPatchRunByIDRow, windows bool, pending []db.PatchRunItem) map[string]interface{} {
 	payload := map[string]interface{}{
-		"type":         "run_patch",
-		"patch_run_id": p.PatchRunID,
-		"patch_type":   p.PatchType,
-		"dry_run":      p.DryRun,
+		"type":               "run_patch",
+		"patch_run_id":       p.PatchRunID,
+		"patch_type":         p.PatchType,
+		"dry_run":            p.DryRun,
+		"reboot_after_patch": run.RebootAfterPatch,
 	}
 	if !windows {
 		if p.PackageName != nil {
