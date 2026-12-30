@@ -82,3 +82,63 @@ func TestPatchRunRebootAfterPatchStorePersistence(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchRunRebootAfterPatchSurvivesPolicyEdits(t *testing.T) {
+	d := pgtest.Open(t)
+	ctx := context.Background()
+	policies := NewPatchPoliciesStore(d)
+	runs := NewPatchRunsStore(d)
+	tests := []struct {
+		name    string
+		initial bool
+		edited  bool
+	}{
+		{name: "disabling policy preserves enabled run", initial: true, edited: false},
+		{name: "enabling policy preserves disabled run", initial: false, edited: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			initial, edited := tc.initial, tc.edited
+			policyName := "policy-" + uuid.NewString()
+			policyID, err := policies.Create(ctx, policyName, "", "immediate", nil, nil, nil, &initial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hostID := uuid.NewString()
+			runID := uuid.NewString()
+			t.Cleanup(func() {
+				_, _ = d.Exec(context.Background(), "DELETE FROM patch_runs WHERE id = $1", runID)
+				_, _ = d.Exec(context.Background(), "DELETE FROM hosts WHERE id = $1", hostID)
+				_, _ = d.Exec(context.Background(), "DELETE FROM patch_policies WHERE id = $1", policyID)
+			})
+			if _, err := d.Exec(ctx, `INSERT INTO hosts (id, friendly_name, os_type, os_version, updated_at, api_id, api_key)
+				VALUES ($1, $1, 'ubuntu', '24.04', NOW(), $1, $1)`, hostID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runs.CreateRun(ctx, runID, hostID, "job-"+runID, "patch_all", nil, nil, nil, false, nil, &policyID, &policyName, nil, &CreateRunOpts{RebootAfterPatch: &initial}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := policies.Update(ctx, policyID, policyName+"-edited", "", "immediate", nil, nil, nil, &edited); err != nil {
+				t.Fatal(err)
+			}
+			policy, err := policies.GetByID(ctx, policyID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if policy == nil || policy.RebootAfterPatch != edited {
+				t.Fatalf("policy reboot_after_patch = %v, want %t", policy, edited)
+			}
+			run, err := runs.GetByID(ctx, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run == nil {
+				t.Fatal("patch run not found")
+			}
+			if run.RebootAfterPatch != initial {
+				t.Fatalf("existing run reboot_after_patch = %t, want saved value %t", run.RebootAfterPatch, initial)
+			}
+		})
+	}
+}

@@ -143,6 +143,25 @@ func fixedTimeForLog(p *db.PatchPolicy) string {
 	return *p.FixedTimeUtc
 }
 
+// resolveTriggerRebootAfterPatch applies an explicit run override before
+// falling back to the effective policy default. A missing policy defaults to false.
+func resolveTriggerRebootAfterPatch(override *bool, policy *db.PatchPolicy) bool {
+	if override != nil {
+		return *override
+	}
+	return policy != nil && policy.RebootAfterPatch
+}
+
+// resolveApprovalRebootAfterPatch applies an explicit approval override before
+// copying the source run's saved choice. It deliberately does not consult the
+// current policy, so later policy edits cannot change an existing run's choice.
+func resolveApprovalRebootAfterPatch(override *bool, sourceRun *db.GetPatchRunByIDRow) bool {
+	if override != nil {
+		return *override
+	}
+	return sourceRun != nil && sourceRun.RebootAfterPatch
+}
+
 func isValidPackageName(s string) bool {
 	return len(s) > 0 && len(s) <= 256 && packageNameRegex.MatchString(s)
 }
