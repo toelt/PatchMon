@@ -121,7 +121,7 @@ func (f *runPatchRebootFixture) connect(t *testing.T) *websocket.Conn {
 	select {
 	case serverConn = <-serverConns:
 	case <-time.After(5 * time.Second):
-		reader.Close()
+		_ = reader.Close()
 		server.Close()
 		t.Fatal("timed out waiting for test WebSocket upgrade")
 	}
