@@ -13,6 +13,9 @@ server-source-code/server
 # Test binary
 *.test
 
+# Local development notes
+PLAN.md 
+
 # Output of the go coverage tool
 *.out
 coverage.*
