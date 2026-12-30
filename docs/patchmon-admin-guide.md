@@ -1925,6 +1925,48 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 
 ---
 
+### Reboot after patching (Ubuntu/APT) {#reboot-after-patching-ubuntuapt}
+
+**Reboot after patching** is an opt-in action for **Ubuntu hosts using APT** and **agent 2.2.0 or later**. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests `systemctl reboot` after every successful real patch run, including a run that installed no updates.
+
+Other operating systems, Ubuntu derivatives, and other package managers are not supported by this first implementation. The host must report Ubuntu/APT metadata, have a compatible agent, and provide a working `systemctl`. Containers, read-only systems, and restricted environments can still reject the reboot command. In that case the patch remains `completed`, the agent logs `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
+
+#### Controls and downtime
+
+- **Patching → Policies** has a **Reboot after patching** checkbox. It is off by default and supplies the default for runs that inherit the policy. The policy list shows whether the default is enabled.
+- The Patch Wizard has a per-host choice: **inherit the policy default**, **Reboot** (explicit true), or **Do not reboot** (explicit false). A bulk checkbox supports mixed fleets but changes only eligible hosts.
+- Enabled hosts show a downtime warning: they can be unavailable while restarting. Dry runs, failed runs, cancelled runs, and stopped runs never reboot.
+
+#### Inheritance and compatibility
+
+| Operation | Behaviour |
+|---|---|
+| Fresh trigger with explicit true/false | The explicit value wins over the policy. |
+| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. No policy means false. |
+| Validation or pending-approval creation | The resolved choice is saved for a possible later execution, but the dry run itself never reboots. |
+| Approval with explicit true/false | The approval override wins. |
+| Approval with the field omitted | The source validation/pending run's saved choice is copied; the current policy is not consulted for this field. |
+| Scheduled execution and offline retries | Dispatch reloads the saved run row. The queue does not carry a second authoritative copy. |
+| Policy edited after a run was saved | The existing run keeps its saved choice. |
+
+A reusable validation run submitted for a second approval keeps its saved choice. The wizard blocks a new explicit override in that path rather than silently ignoring it; choose **Approve now** to apply an override.
+
+Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. Opted-in real runs for old agents or unsupported platforms are rejected before package changes; explicit opt-out and dry runs remain allowed. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
+
+#### Run Detail is not proof of a reboot
+
+`reboot_after_patch` is the **saved choice**. `reboot_required` is the agent's independent detection that a restart is needed. One does not imply the other.
+
+Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`.
+
+#### Rollback
+
+1. Disable **Reboot after patching** on policies and choose **Do not reboot** for future wizard runs. This prevents new opt-ins but **does not change existing runs**.
+2. For already queued, scheduled, or pending opted-in runs, delete them where the normal run-status rules allow it, or deploy a compatible server/agent build that disables emission or honoring of the field. Editing policies alone is insufficient. A reboot command already issued cannot be cancelled from the UI.
+3. Roll back application binaries before considering schema rollback. The down migrations are **000066** (`patch_runs`) and then **000065** (`patch_policies`); do not run them while binaries that expect those columns are still active.
+
+---
+
 ### Watching a Run: The Run Detail Page
 
 Once a run is fired and not delayed, the UI redirects you into `/patching/runs/{id}`. The page has:

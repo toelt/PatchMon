@@ -1765,6 +1765,7 @@ func patchRunToResponse(r *db.GetPatchRunByIDRow) map[string]interface{} {
 		"policy_id":             r.PolicyID,
 		"policy_name":           r.PolicyName,
 		"reboot_required":       r.RebootRequired,
+		"reboot_after_patch":    r.RebootAfterPatch,
 		"windows_scope":         windowsScopeResponse(r.WindowsIncludeUpdates, r.WindowsIncludeApps),
 	}
 	if len(r.PolicySnapshot) > 0 {
@@ -1888,6 +1889,7 @@ func patchRunsToResponse(rows []db.ListRecentPatchRunsRow) []map[string]interfac
 	for i, r := range rows {
 		m := patchRunRowToMap(r.ID, r.HostID, r.JobID, r.PatchType, r.PackageName, r.PackageNames, r.Status, r.ShellOutput, r.ErrorMessage, r.StartedAt, r.CompletedAt, r.ScheduledAt, r.CreatedAt, r.UpdatedAt, r.HostFriendlyName, r.HostHostname, r.HostOsType, r.TriggeredByUsername)
 		m["dry_run"] = r.DryRun
+		m["reboot_after_patch"] = r.RebootAfterPatch
 		if len(r.PackagesAffected) > 0 {
 			var pkgs []string
 			_ = json.Unmarshal(r.PackagesAffected, &pkgs)
@@ -1903,6 +1905,7 @@ func patchRunsActiveToResponse(rows []db.ListActivePatchRunsRow) []map[string]in
 	for i, r := range rows {
 		m := patchRunRowToMap(r.ID, r.HostID, r.JobID, r.PatchType, r.PackageName, r.PackageNames, r.Status, r.ShellOutput, r.ErrorMessage, r.StartedAt, r.CompletedAt, r.ScheduledAt, r.CreatedAt, r.UpdatedAt, r.HostFriendlyName, r.HostHostname, r.HostOsType, r.TriggeredByUsername)
 		m["dry_run"] = r.DryRun
+		m["reboot_after_patch"] = r.RebootAfterPatch
 		if len(r.PackagesAffected) > 0 {
 			var pkgs []string
 			_ = json.Unmarshal(r.PackagesAffected, &pkgs)
@@ -1918,6 +1921,7 @@ func patchRunsListToResponse(rows []db.ListPatchRunsRow) []map[string]interface{
 	for i, r := range rows {
 		m := patchRunRowToMap(r.ID, r.HostID, r.JobID, r.PatchType, r.PackageName, r.PackageNames, r.Status, r.ShellOutput, r.ErrorMessage, r.StartedAt, r.CompletedAt, r.ScheduledAt, r.CreatedAt, r.UpdatedAt, r.HostFriendlyName, r.HostHostname, r.HostOsType, r.TriggeredByUsername)
 		m["dry_run"] = r.DryRun
+		m["reboot_after_patch"] = r.RebootAfterPatch
 		m["validation_run_id"] = r.ValidationRunID
 		m["windows_scope"] = windowsScopeResponse(r.WindowsIncludeUpdates, r.WindowsIncludeApps)
 		if len(r.PackagesAffected) > 0 {

@@ -104,6 +104,38 @@ const SummaryRow = ({ label, icon: Icon, children }) => (
 	</div>
 );
 
+export const RebootChoiceSummary = ({ run }) => {
+	const hasChoice = typeof run.reboot_after_patch === "boolean";
+	const enabled = run.reboot_after_patch === true;
+	let detail = "No automatic reboot was requested for this run.";
+	if (!hasChoice) {
+		detail = "No reboot choice was recorded for this run.";
+	} else if (enabled && run.dry_run) {
+		detail = "Saved for a possible approval. Dry runs never reboot.";
+	} else if (enabled) {
+		detail =
+			"Requested for this run. Request only; completion is not confirmed.";
+	}
+	return (
+		<SummaryRow label="Reboot after patching (saved choice)" icon={RotateCcw}>
+			<div className="space-y-1">
+				<p
+					className={`text-sm font-medium ${
+						enabled
+							? "text-amber-700 dark:text-amber-300"
+							: "text-secondary-700 dark:text-secondary-300"
+					}`}
+				>
+					{!hasChoice ? "Not recorded" : enabled ? "Enabled" : "Disabled"}
+				</p>
+				<p className="text-xs text-secondary-500 dark:text-secondary-400">
+					{detail}
+				</p>
+			</div>
+		</SummaryRow>
+	);
+};
+
 const RunDetail = () => {
 	const { id } = useParams();
 	const navigate = useNavigate();
@@ -663,6 +695,8 @@ const RunDetail = () => {
 									</div>
 								</SummaryRow>
 							)}
+
+							<RebootChoiceSummary run={run} />
 
 							{/* Packages affected: belongs with the rest of the run
 							    metadata. Scrollable when the dependency list is long
