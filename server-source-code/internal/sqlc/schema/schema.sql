@@ -748,7 +748,8 @@ CREATE TABLE IF NOT EXISTS patch_policies (
     fixed_time_utc TEXT,
     timezone TEXT,
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP(3) NOT NULL
+    updated_at TIMESTAMP(3) NOT NULL,
+    reboot_after_patch BOOLEAN NOT NULL DEFAULT false
 );
 
 -- patch_policy_assignments

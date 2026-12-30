@@ -1311,16 +1311,17 @@ func (h *PatchingHandler) ListPolicies(w http.ResponseWriter, r *http.Request) {
 		assignments, _ := h.assignments.ListByPolicy(r.Context(), p.ID)
 		exclusions, _ := h.exclusions.ListByPolicy(r.Context(), p.ID)
 		out[i] = map[string]interface{}{
-			"id":               p.ID,
-			"name":             p.Name,
-			"description":      p.Description,
-			"patch_delay_type": p.PatchDelayType,
-			"delay_minutes":    p.DelayMinutes,
-			"fixed_time_utc":   p.FixedTimeUtc,
-			"timezone":         p.Timezone,
-			"created_at":       pgTimeToISO(p.CreatedAt),
-			"updated_at":       pgTimeToISO(p.UpdatedAt),
-			"_count":           map[string]int{"assignments": len(assignments), "exclusions": len(exclusions)},
+			"id":                 p.ID,
+			"name":               p.Name,
+			"description":        p.Description,
+			"patch_delay_type":   p.PatchDelayType,
+			"delay_minutes":      p.DelayMinutes,
+			"fixed_time_utc":     p.FixedTimeUtc,
+			"timezone":           p.Timezone,
+			"reboot_after_patch": p.RebootAfterPatch,
+			"created_at":         pgTimeToISO(p.CreatedAt),
+			"updated_at":         pgTimeToISO(p.UpdatedAt),
+			"_count":             map[string]int{"assignments": len(assignments), "exclusions": len(exclusions)},
 		}
 	}
 	JSON(w, http.StatusOK, out)
@@ -1365,17 +1366,18 @@ func (h *PatchingHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	JSON(w, http.StatusOK, map[string]interface{}{
-		"id":               policy.ID,
-		"name":             policy.Name,
-		"description":      policy.Description,
-		"patch_delay_type": policy.PatchDelayType,
-		"delay_minutes":    policy.DelayMinutes,
-		"fixed_time_utc":   policy.FixedTimeUtc,
-		"timezone":         policy.Timezone,
-		"created_at":       pgTimeToISO(policy.CreatedAt),
-		"updated_at":       pgTimeToISO(policy.UpdatedAt),
-		"assignments":      assignmentsResp,
-		"exclusions":       exclusions,
+		"id":                 policy.ID,
+		"name":               policy.Name,
+		"description":        policy.Description,
+		"patch_delay_type":   policy.PatchDelayType,
+		"delay_minutes":      policy.DelayMinutes,
+		"fixed_time_utc":     policy.FixedTimeUtc,
+		"timezone":           policy.Timezone,
+		"reboot_after_patch": policy.RebootAfterPatch,
+		"created_at":         pgTimeToISO(policy.CreatedAt),
+		"updated_at":         pgTimeToISO(policy.UpdatedAt),
+		"assignments":        assignmentsResp,
+		"exclusions":         exclusions,
 	})
 }
 
@@ -1408,11 +1410,12 @@ func validatePolicyInput(name, patchDelayType string, delayMinutes *int32, fixed
 // CreatePolicy handles POST /patching/policies.
 func (h *PatchingHandler) CreatePolicy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name           string  `json:"name"`
-		Description    string  `json:"description"`
-		PatchDelayType string  `json:"patch_delay_type"`
-		DelayMinutes   *int32  `json:"delay_minutes"`
-		FixedTimeUtc   *string `json:"fixed_time_utc"`
+		Name             string  `json:"name"`
+		Description      string  `json:"description"`
+		PatchDelayType   string  `json:"patch_delay_type"`
+		DelayMinutes     *int32  `json:"delay_minutes"`
+		FixedTimeUtc     *string `json:"fixed_time_utc"`
+		RebootAfterPatch *bool   `json:"reboot_after_patch"`
 		// Timezone is accepted for backward compatibility with older clients
 		// but ignored — fixed-time scheduling now uses the org-resolved
 		// timezone. The DB column is persisted as NULL.
@@ -1434,25 +1437,28 @@ func (h *PatchingHandler) CreatePolicy(w http.ResponseWriter, r *http.Request) {
 			"policy_name", body.Name, "submitted_timezone", *body.Timezone)
 	}
 
-	id, err := h.patchPolicies.Create(r.Context(), body.Name, body.Description, body.PatchDelayType, body.DelayMinutes, body.FixedTimeUtc, nil)
+	id, err := h.patchPolicies.Create(r.Context(), body.Name, body.Description, body.PatchDelayType, body.DelayMinutes, body.FixedTimeUtc, nil, body.RebootAfterPatch)
 	if err != nil {
 		h.log.Error("patching: create policy error", "error", err)
 		JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to create policy"})
 		return
 	}
 	policy, _ := h.patchPolicies.GetByID(r.Context(), id)
+	rebootAfterPatch := body.RebootAfterPatch != nil && *body.RebootAfterPatch
 	resp := map[string]interface{}{
-		"id":               id,
-		"name":             body.Name,
-		"description":      body.Description,
-		"patch_delay_type": body.PatchDelayType,
-		"delay_minutes":    body.DelayMinutes,
-		"fixed_time_utc":   body.FixedTimeUtc,
-		"timezone":         nil,
-		"created_at":       time.Now().UTC().Format(time.RFC3339),
-		"updated_at":       time.Now().UTC().Format(time.RFC3339),
+		"id":                 id,
+		"name":               body.Name,
+		"description":        body.Description,
+		"patch_delay_type":   body.PatchDelayType,
+		"delay_minutes":      body.DelayMinutes,
+		"fixed_time_utc":     body.FixedTimeUtc,
+		"timezone":           nil,
+		"reboot_after_patch": rebootAfterPatch,
+		"created_at":         time.Now().UTC().Format(time.RFC3339),
+		"updated_at":         time.Now().UTC().Format(time.RFC3339),
 	}
 	if policy != nil {
+		resp["reboot_after_patch"] = policy.RebootAfterPatch
 		resp["created_at"] = pgTimeToISO(policy.CreatedAt)
 		resp["updated_at"] = pgTimeToISO(policy.UpdatedAt)
 	}
@@ -1467,11 +1473,12 @@ func (h *PatchingHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Name           string  `json:"name"`
-		Description    string  `json:"description"`
-		PatchDelayType string  `json:"patch_delay_type"`
-		DelayMinutes   *int32  `json:"delay_minutes"`
-		FixedTimeUtc   *string `json:"fixed_time_utc"`
+		Name             string  `json:"name"`
+		Description      string  `json:"description"`
+		PatchDelayType   string  `json:"patch_delay_type"`
+		DelayMinutes     *int32  `json:"delay_minutes"`
+		FixedTimeUtc     *string `json:"fixed_time_utc"`
+		RebootAfterPatch *bool   `json:"reboot_after_patch"`
 		// Timezone is accepted for backward compatibility but ignored — see
 		// CreatePolicy. The DB column is overwritten with NULL on every
 		// update so the column eventually drains across the fleet.
@@ -1490,22 +1497,25 @@ func (h *PatchingHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			"policy_id", id, "submitted_timezone", *body.Timezone)
 	}
 
-	if err := h.patchPolicies.Update(r.Context(), id, body.Name, body.Description, body.PatchDelayType, body.DelayMinutes, body.FixedTimeUtc, nil); err != nil {
+	if err := h.patchPolicies.Update(r.Context(), id, body.Name, body.Description, body.PatchDelayType, body.DelayMinutes, body.FixedTimeUtc, nil, body.RebootAfterPatch); err != nil {
 		h.log.Error("patching: update policy error", "error", err)
 		JSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to update policy"})
 		return
 	}
 	policy, _ := h.patchPolicies.GetByID(r.Context(), id)
+	rebootAfterPatch := body.RebootAfterPatch != nil && *body.RebootAfterPatch
 	resp := map[string]interface{}{
-		"id":               id,
-		"name":             body.Name,
-		"description":      body.Description,
-		"patch_delay_type": body.PatchDelayType,
-		"delay_minutes":    body.DelayMinutes,
-		"fixed_time_utc":   body.FixedTimeUtc,
-		"timezone":         nil,
+		"id":                 id,
+		"name":               body.Name,
+		"description":        body.Description,
+		"patch_delay_type":   body.PatchDelayType,
+		"delay_minutes":      body.DelayMinutes,
+		"fixed_time_utc":     body.FixedTimeUtc,
+		"timezone":           nil,
+		"reboot_after_patch": rebootAfterPatch,
 	}
 	if policy != nil {
+		resp["reboot_after_patch"] = policy.RebootAfterPatch
 		resp["created_at"] = pgTimeToISO(policy.CreatedAt)
 		resp["updated_at"] = pgTimeToISO(policy.UpdatedAt)
 	}

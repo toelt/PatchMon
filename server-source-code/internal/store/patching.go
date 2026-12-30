@@ -1436,8 +1436,8 @@ func (s *PatchPoliciesStore) GetByID(ctx context.Context, id string) (*db.PatchP
 	return &policy, nil
 }
 
-// Create creates a new patch policy.
-func (s *PatchPoliciesStore) Create(ctx context.Context, name, description, patchDelayType string, delayMinutes *int32, fixedTimeUtc, timezone *string) (string, error) {
+// Create creates a new patch policy. A nil rebootAfterPatch uses the database default of false.
+func (s *PatchPoliciesStore) Create(ctx context.Context, name, description, patchDelayType string, delayMinutes *int32, fixedTimeUtc, timezone *string, rebootAfterPatch *bool) (string, error) {
 	d := s.db.DB(ctx)
 	id := uuid.New().String()
 	var desc *string
@@ -1445,32 +1445,34 @@ func (s *PatchPoliciesStore) Create(ctx context.Context, name, description, patc
 		desc = &description
 	}
 	err := d.Queries.CreatePatchPolicy(ctx, db.CreatePatchPolicyParams{
-		ID:             id,
-		Name:           name,
-		Description:    desc,
-		PatchDelayType: patchDelayType,
-		DelayMinutes:   delayMinutes,
-		FixedTimeUtc:   fixedTimeUtc,
-		Timezone:       timezone,
+		ID:               id,
+		Name:             name,
+		Description:      desc,
+		PatchDelayType:   patchDelayType,
+		DelayMinutes:     delayMinutes,
+		FixedTimeUtc:     fixedTimeUtc,
+		Timezone:         timezone,
+		RebootAfterPatch: rebootAfterPatch,
 	})
 	return id, err
 }
 
-// Update updates a patch policy.
-func (s *PatchPoliciesStore) Update(ctx context.Context, id, name, description, patchDelayType string, delayMinutes *int32, fixedTimeUtc, timezone *string) error {
+// Update updates a patch policy. A nil rebootAfterPatch preserves the existing value.
+func (s *PatchPoliciesStore) Update(ctx context.Context, id, name, description, patchDelayType string, delayMinutes *int32, fixedTimeUtc, timezone *string, rebootAfterPatch *bool) error {
 	d := s.db.DB(ctx)
 	var desc *string
 	if description != "" {
 		desc = &description
 	}
 	return d.Queries.UpdatePatchPolicy(ctx, db.UpdatePatchPolicyParams{
-		ID:             id,
-		Name:           name,
-		Description:    desc,
-		PatchDelayType: patchDelayType,
-		DelayMinutes:   delayMinutes,
-		FixedTimeUtc:   fixedTimeUtc,
-		Timezone:       timezone,
+		ID:               id,
+		Name:             name,
+		Description:      desc,
+		PatchDelayType:   patchDelayType,
+		DelayMinutes:     delayMinutes,
+		FixedTimeUtc:     fixedTimeUtc,
+		Timezone:         timezone,
+		RebootAfterPatch: rebootAfterPatch,
 	})
 }
 

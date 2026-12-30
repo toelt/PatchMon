@@ -71,18 +71,19 @@ func (q *Queries) CountPatchRunsTotal(ctx context.Context, hostIds []string) (in
 }
 
 const createPatchPolicy = `-- name: CreatePatchPolicy :exec
-INSERT INTO patch_policies (id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+INSERT INTO patch_policies (id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, reboot_after_patch, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::boolean, false), NOW(), NOW())
 `
 
 type CreatePatchPolicyParams struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	Description    *string `json:"description"`
-	PatchDelayType string  `json:"patch_delay_type"`
-	DelayMinutes   *int32  `json:"delay_minutes"`
-	FixedTimeUtc   *string `json:"fixed_time_utc"`
-	Timezone       *string `json:"timezone"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Description      *string `json:"description"`
+	PatchDelayType   string  `json:"patch_delay_type"`
+	DelayMinutes     *int32  `json:"delay_minutes"`
+	FixedTimeUtc     *string `json:"fixed_time_utc"`
+	Timezone         *string `json:"timezone"`
+	RebootAfterPatch *bool   `json:"reboot_after_patch"`
 }
 
 func (q *Queries) CreatePatchPolicy(ctx context.Context, arg CreatePatchPolicyParams) error {
@@ -94,6 +95,7 @@ func (q *Queries) CreatePatchPolicy(ctx context.Context, arg CreatePatchPolicyPa
 		arg.DelayMinutes,
 		arg.FixedTimeUtc,
 		arg.Timezone,
+		arg.RebootAfterPatch,
 	)
 	return err
 }
@@ -245,7 +247,7 @@ func (q *Queries) ExistsPatchPolicyExclusion(ctx context.Context, arg ExistsPatc
 }
 
 const getDirectPatchPolicyAssignment = `-- name: GetDirectPatchPolicyAssignment :one
-SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.created_at, pp.updated_at FROM patch_policy_assignments ppa
+SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.created_at, pp.updated_at, pp.reboot_after_patch FROM patch_policy_assignments ppa
 JOIN patch_policies pp ON ppa.patch_policy_id = pp.id
 WHERE ppa.target_type = 'host' AND ppa.target_id = $1
 ORDER BY ppa.created_at ASC
@@ -266,6 +268,7 @@ func (q *Queries) GetDirectPatchPolicyAssignment(ctx context.Context, targetID s
 		&i.Timezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RebootAfterPatch,
 	)
 	return i, err
 }
@@ -313,7 +316,7 @@ func (q *Queries) GetPatchPolicyAssignmentByID(ctx context.Context, id string) (
 }
 
 const getPatchPolicyByGroupAssignment = `-- name: GetPatchPolicyByGroupAssignment :one
-SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.created_at, pp.updated_at FROM patch_policy_assignments ppa
+SELECT pp.id, pp.name, pp.description, pp.patch_delay_type, pp.delay_minutes, pp.fixed_time_utc, pp.timezone, pp.created_at, pp.updated_at, pp.reboot_after_patch FROM patch_policy_assignments ppa
 JOIN patch_policies pp ON ppa.patch_policy_id = pp.id
 WHERE ppa.target_type = 'host_group' AND ppa.target_id = $1
 ORDER BY ppa.created_at ASC
@@ -333,12 +336,13 @@ func (q *Queries) GetPatchPolicyByGroupAssignment(ctx context.Context, targetID 
 		&i.Timezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RebootAfterPatch,
 	)
 	return i, err
 }
 
 const getPatchPolicyByID = `-- name: GetPatchPolicyByID :one
-SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, created_at, updated_at FROM patch_policies WHERE id = $1
+SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, created_at, updated_at, reboot_after_patch FROM patch_policies WHERE id = $1
 `
 
 func (q *Queries) GetPatchPolicyByID(ctx context.Context, id string) (PatchPolicy, error) {
@@ -354,6 +358,7 @@ func (q *Queries) GetPatchPolicyByID(ctx context.Context, id string) (PatchPolic
 		&i.Timezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RebootAfterPatch,
 	)
 	return i, err
 }
@@ -580,7 +585,7 @@ func (q *Queries) ListActivePatchRuns(ctx context.Context) ([]ListActivePatchRun
 }
 
 const listPatchPolicies = `-- name: ListPatchPolicies :many
-SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, created_at, updated_at FROM patch_policies ORDER BY name ASC
+SELECT id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, created_at, updated_at, reboot_after_patch FROM patch_policies ORDER BY name ASC
 `
 
 // patch_policies
@@ -603,6 +608,7 @@ func (q *Queries) ListPatchPolicies(ctx context.Context) ([]PatchPolicy, error) 
 			&i.Timezone,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RebootAfterPatch,
 		); err != nil {
 			return nil, err
 		}
@@ -2048,18 +2054,20 @@ func (q *Queries) SkipScheduledPatchRun(ctx context.Context, arg SkipScheduledPa
 
 const updatePatchPolicy = `-- name: UpdatePatchPolicy :exec
 UPDATE patch_policies
-SET name = $2, description = $3, patch_delay_type = $4, delay_minutes = $5, fixed_time_utc = $6, timezone = $7, updated_at = NOW()
+SET name = $2, description = $3, patch_delay_type = $4, delay_minutes = $5, fixed_time_utc = $6, timezone = $7,
+    reboot_after_patch = COALESCE($8, reboot_after_patch), updated_at = NOW()
 WHERE id = $1
 `
 
 type UpdatePatchPolicyParams struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	Description    *string `json:"description"`
-	PatchDelayType string  `json:"patch_delay_type"`
-	DelayMinutes   *int32  `json:"delay_minutes"`
-	FixedTimeUtc   *string `json:"fixed_time_utc"`
-	Timezone       *string `json:"timezone"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Description      *string `json:"description"`
+	PatchDelayType   string  `json:"patch_delay_type"`
+	DelayMinutes     *int32  `json:"delay_minutes"`
+	FixedTimeUtc     *string `json:"fixed_time_utc"`
+	Timezone         *string `json:"timezone"`
+	RebootAfterPatch *bool   `json:"reboot_after_patch"`
 }
 
 func (q *Queries) UpdatePatchPolicy(ctx context.Context, arg UpdatePatchPolicyParams) error {
@@ -2071,6 +2079,7 @@ func (q *Queries) UpdatePatchPolicy(ctx context.Context, arg UpdatePatchPolicyPa
 		arg.DelayMinutes,
 		arg.FixedTimeUtc,
 		arg.Timezone,
+		arg.RebootAfterPatch,
 	)
 	return err
 }

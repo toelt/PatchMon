@@ -316,12 +316,13 @@ SELECT * FROM patch_policies ORDER BY name ASC;
 SELECT * FROM patch_policies WHERE id = $1;
 
 -- name: CreatePatchPolicy :exec
-INSERT INTO patch_policies (id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW());
+INSERT INTO patch_policies (id, name, description, patch_delay_type, delay_minutes, fixed_time_utc, timezone, reboot_after_patch, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(sqlc.narg('reboot_after_patch')::boolean, false), NOW(), NOW());
 
 -- name: UpdatePatchPolicy :exec
 UPDATE patch_policies
-SET name = $2, description = $3, patch_delay_type = $4, delay_minutes = $5, fixed_time_utc = $6, timezone = $7, updated_at = NOW()
+SET name = $2, description = $3, patch_delay_type = $4, delay_minutes = $5, fixed_time_utc = $6, timezone = $7,
+    reboot_after_patch = COALESCE(sqlc.narg('reboot_after_patch'), reboot_after_patch), updated_at = NOW()
 WHERE id = $1;
 
 -- name: DeletePatchPolicy :exec
