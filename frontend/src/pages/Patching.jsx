@@ -1342,7 +1342,7 @@ const delay_type_labels = {
 	fixed_time: "Fixed time",
 };
 
-function PoliciesTab() {
+export function PoliciesTab() {
 	const queryClient = useQueryClient();
 	const toast = useToast();
 	const confirm = useConfirm();
@@ -1356,6 +1356,7 @@ function PoliciesTab() {
 		patch_delay_type: "immediate",
 		delay_minutes: 60,
 		fixed_time_utc: "03:00",
+		reboot_after_patch: false,
 	});
 	const [expandedPolicyId, setExpandedPolicyId] = useState(null);
 
@@ -1416,6 +1417,7 @@ function PoliciesTab() {
 			patch_delay_type: "immediate",
 			delay_minutes: 60,
 			fixed_time_utc: "03:00",
+			reboot_after_patch: false,
 		});
 
 	const openCreate = () => {
@@ -1432,6 +1434,7 @@ function PoliciesTab() {
 			patch_delay_type: policy.patch_delay_type || "immediate",
 			delay_minutes: policy.delay_minutes ?? 60,
 			fixed_time_utc: policy.fixed_time_utc || "03:00",
+			reboot_after_patch: policy.reboot_after_patch === true,
 		});
 		setShowModal(true);
 	};
@@ -1446,6 +1449,7 @@ function PoliciesTab() {
 				form.patch_delay_type === "delayed" ? Number(form.delay_minutes) : null,
 			fixed_time_utc:
 				form.patch_delay_type === "fixed_time" ? form.fixed_time_utc : null,
+			reboot_after_patch: form.reboot_after_patch === true,
 		};
 		if (editingPolicy) {
 			updateMutation.mutate({ id: editingPolicy.id, data: payload });
@@ -1517,6 +1521,12 @@ function PoliciesTab() {
 										scope="col"
 										className="px-4 py-3 text-left text-xs font-medium text-secondary-500 dark:text-white uppercase tracking-wider"
 									>
+										Reboot
+									</th>
+									<th
+										scope="col"
+										className="px-4 py-3 text-left text-xs font-medium text-secondary-500 dark:text-white uppercase tracking-wider"
+									>
 										Assignments
 									</th>
 									<th
@@ -1541,6 +1551,17 @@ function PoliciesTab() {
 												<span className="inline-flex items-center gap-1">
 													<Clock className="h-3.5 w-3.5" />
 													{formatSchedule(policy)}
+												</span>
+											</td>
+											<td className="px-4 py-3 whitespace-nowrap text-sm">
+												<span
+													className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+														policy.reboot_after_patch
+															? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
+															: "bg-secondary-100 text-secondary-600 dark:bg-secondary-700 dark:text-secondary-300"
+													}`}
+												>
+													{policy.reboot_after_patch ? "Enabled" : "Disabled"}
 												</span>
 											</td>
 											<td className="px-4 py-3 whitespace-nowrap text-sm">
@@ -1590,7 +1611,7 @@ function PoliciesTab() {
 										</tr>
 										{expandedPolicyId === policy.id && (
 											<tr key={`${policy.id}-assignments`}>
-												<td colSpan={5} className="p-0">
+												<td colSpan={6} className="p-0">
 													<PolicyAssignments
 														policy={policy}
 														hosts={hosts}
@@ -1726,6 +1747,33 @@ function PoliciesTab() {
 										</p>
 									</div>
 								)}
+								<div className="flex items-start gap-3 rounded border border-secondary-200 dark:border-secondary-600 p-3">
+									<input
+										id="policy-reboot-after-patch"
+										type="checkbox"
+										checked={form.reboot_after_patch}
+										onChange={(e) =>
+											setForm((f) => ({
+												...f,
+												reboot_after_patch: e.target.checked,
+											}))
+										}
+										className="mt-1 h-4 w-4 rounded border-secondary-300 text-primary-600 focus:ring-primary-500"
+									/>
+									<div>
+										<label
+											htmlFor="policy-reboot-after-patch"
+											className="block text-sm font-medium text-secondary-700 dark:text-secondary-300"
+										>
+											Reboot after patching
+										</label>
+										<p className="mt-1 text-xs text-secondary-500 dark:text-secondary-400">
+											Default for assigned Ubuntu/APT hosts. The host reboots
+											after every successful real patch run; dry runs never
+											reboot. This can be overridden per run.
+										</p>
+									</div>
+								</div>
 								<div className="flex justify-end gap-2 pt-2">
 									<button
 										type="button"

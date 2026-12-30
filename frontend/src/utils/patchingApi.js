@@ -149,6 +149,9 @@ export const patchingAPI = {
 				...(opts.schedule_override
 					? { schedule_override: opts.schedule_override }
 					: {}),
+				...(typeof opts.reboot_after_patch === "boolean"
+					? { reboot_after_patch: opts.reboot_after_patch }
+					: {}),
 				...(opts.windows_scope
 					? {
 							windows_scope: {
@@ -164,6 +167,9 @@ export const patchingAPI = {
 			.post(`/patching/runs/${id}/approve`, {
 				...(opts.schedule_override
 					? { schedule_override: opts.schedule_override }
+					: {}),
+				...(typeof opts.reboot_after_patch === "boolean"
+					? { reboot_after_patch: opts.reboot_after_patch }
 					: {}),
 			})
 			.then((res) => res.data),
