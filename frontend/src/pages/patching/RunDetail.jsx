@@ -104,6 +104,16 @@ const SummaryRow = ({ label, icon: Icon, children }) => (
 	</div>
 );
 
+// Match the wizard: inherit the saved reboot choice when the host can honour
+// it, and send an explicit opt-out so ineligible dry-runs/pending-approval
+// runs can still be approved from this page.
+export const approvalRebootOpts = (run, preview) => {
+	if (run?.reboot_after_patch !== true) return {};
+	if (preview?.reboot_after_patch_supported === true) return {};
+	if (preview == null) return {};
+	return { reboot_after_patch: false };
+};
+
 export const RebootChoiceSummary = ({ run }) => {
 	const hasChoice = typeof run.reboot_after_patch === "boolean";
 	const enabled = run.reboot_after_patch === true;
@@ -159,7 +169,21 @@ const RunDetail = () => {
 	const stickToBottomRef = useRef(true);
 
 	const approveMutation = useMutation({
-		mutationFn: (runId) => patchingAPI.approveRun(runId),
+		mutationFn: async (runId) => {
+			const current = queryClient.getQueryData(["patching-run", runId]);
+			let preview;
+			if (current?.reboot_after_patch === true && current.host_id) {
+				try {
+					preview = await patchingAPI.getPreviewRun(current.host_id);
+				} catch {
+					preview = undefined;
+				}
+			}
+			return patchingAPI.approveRun(
+				runId,
+				approvalRebootOpts(current, preview),
+			);
+		},
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["patching-run", id] });
 			queryClient.invalidateQueries({ queryKey: ["patching-runs"] });
