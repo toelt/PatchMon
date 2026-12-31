@@ -1929,7 +1929,7 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 
 **Reboot after patching** is an opt-in action for **Ubuntu hosts using APT** and **agent 2.2.0 or later**. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests `systemctl reboot` after every successful real patch run, including a run that installed no updates.
 
-Other operating systems, Ubuntu derivatives, and other package managers are not supported by this first implementation. The host must report Ubuntu/APT metadata, have a compatible agent, and provide a working `systemctl`. Containers, read-only systems, and restricted environments can still reject the reboot command. In that case the patch remains `completed`, the agent logs `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
+Other operating systems, Ubuntu derivatives, and other package managers are not supported by this first implementation. The host must report Ubuntu/APT metadata, have a compatible agent, and provide a working `systemctl`. If those checks fail at reboot time, or containers, read-only systems, and restricted environments reject the reboot command, the patch remains `completed`. The agent logs `Patch run completed but reboot preflight failed` or `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
 
 #### Controls and downtime
 

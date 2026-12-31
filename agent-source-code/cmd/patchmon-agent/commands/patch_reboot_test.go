@@ -62,7 +62,7 @@ func TestMaybeRebootAfterPatchGuards(t *testing.T) {
 				calls++
 				return nil
 			}
-			err := maybeRebootAfterPatch(context.Background(), "run-"+tc.name, tc.dryRun, tc.stopped, tc.stepErr, tc.requested, tc.ack, runner)
+			err := maybeRebootAfterPatch(context.Background(), "run-"+tc.name, tc.dryRun, tc.stopped, tc.stepErr, tc.requested, tc.ack, nil, runner)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("error = %v, want %v", err, tc.wantErr)
@@ -86,7 +86,7 @@ func TestMaybeRebootAfterPatchHonorsLateStop(t *testing.T) {
 		calls++
 		return nil
 	}
-	err := maybeRebootAfterPatch(context.Background(), runID, false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, runner)
+	err := maybeRebootAfterPatch(context.Background(), runID, false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, nil, runner)
 	if !errors.Is(err, errPatchRunStopped) {
 		t.Fatalf("error = %v, want errPatchRunStopped", err)
 	}
@@ -106,11 +106,31 @@ func TestMaybeRebootAfterPatchPreservesSuccessWhenRebootFails(t *testing.T) {
 		calls++
 		return rebootErr
 	}
-	err := maybeRebootAfterPatch(context.Background(), "reboot-failure-run", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, runner)
+	err := maybeRebootAfterPatch(context.Background(), "reboot-failure-run", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, nil, runner)
 	if err != nil {
 		t.Fatalf("reboot failure changed patch outcome: %v", err)
 	}
 	if calls != 1 {
 		t.Fatalf("runner calls = %d, want 1", calls)
+	}
+}
+
+func TestMaybeRebootAfterPatchPreservesSuccessWhenPreflightFails(t *testing.T) {
+	previousLogger := logger
+	logger = logrus.New()
+	logger.SetOutput(io.Discard)
+	t.Cleanup(func() { logger = previousLogger })
+	calls := 0
+	runner := func(context.Context, string, ...string) error {
+		calls++
+		return nil
+	}
+	preflight := func() error { return errors.New("systemctl not found") }
+	err := maybeRebootAfterPatch(context.Background(), "preflight-failure-run", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, preflight, runner)
+	if err != nil {
+		t.Fatalf("preflight failure changed patch outcome: %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("runner calls = %d, want 0", calls)
 	}
 }

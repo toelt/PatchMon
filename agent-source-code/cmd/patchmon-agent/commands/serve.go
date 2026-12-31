@@ -2675,22 +2675,6 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, 
 		_ = httpClient.SendPatchOutput(ctx, patchRunID, "failed", "", msg)
 		return errors.New(msg)
 	}
-	if rebootRequested && !dryRun {
-		osType, _, preflightErr := system.New(logger).DetectOS()
-		if preflightErr == nil {
-			preflightErr = ubuntuRebootPreflightError(osType, pkgManager)
-		}
-		if preflightErr == nil {
-			if _, err := exec.LookPath("systemctl"); err != nil {
-				preflightErr = fmt.Errorf("systemctl not found: %w", err)
-			}
-		}
-		if preflightErr != nil {
-			errMsg := fmt.Sprintf("reboot after patching preflight failed: %v", preflightErr)
-			_ = httpClient.SendPatchOutput(ctx, patchRunID, "failed", "", errMsg)
-			return errors.New(errMsg)
-		}
-	}
 
 	ucsUpgrade := pkgManager == "apt" && patchType == "patch_all" && packages.IsUCS()
 	ucsRelease := ""
@@ -3019,7 +3003,7 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, 
 
 	rebootCtx, rebootCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer rebootCancel()
-	return maybeRebootAfterPatch(rebootCtx, patchRunID, dryRun, wasStopped, stepErr, rebootRequested, completionAck, nil)
+	return maybeRebootAfterPatch(rebootCtx, patchRunID, dryRun, wasStopped, stepErr, rebootRequested, completionAck, ubuntuRebootRuntimePreflight(pkgManager), nil)
 }
 
 // The final stage gets its own deadline, started after the run: a run lasts far longer.
