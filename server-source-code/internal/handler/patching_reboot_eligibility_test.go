@@ -63,10 +63,10 @@ func TestTriggerRejectsUnsupportedOptedInRealRuns(t *testing.T) {
 		body           map[string]interface{}
 		wantError      string
 	}{
-		{name: "Debian real run", osType: "debian", packageManager: "apt", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all"}, wantError: "Ubuntu hosts using APT"},
-		{name: "non APT real run", osType: "ubuntu", packageManager: "dnf", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all"}, wantError: "Ubuntu hosts using APT"},
-		{name: "old agent real run", osType: "ubuntu", packageManager: "apt", agentVersion: "2.1.9", body: map[string]interface{}{"patch_type": "patch_all"}, wantError: "v" + MinRebootAfterPatchAgentVersion},
-		{name: "unsupported pending approval", osType: "debian", packageManager: "apt", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all", "pending_approval": true}, wantError: "Ubuntu hosts using APT"},
+		{name: "Debian real run", osType: "debian", packageManager: "apt", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all", "reboot_after_patch": true}, wantError: "Ubuntu hosts using APT"},
+		{name: "non APT real run", osType: "ubuntu", packageManager: "dnf", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all", "reboot_after_patch": true}, wantError: "Ubuntu hosts using APT"},
+		{name: "old agent real run", osType: "ubuntu", packageManager: "apt", agentVersion: "2.1.9", body: map[string]interface{}{"patch_type": "patch_all", "reboot_after_patch": true}, wantError: "v" + MinRebootAfterPatchAgentVersion},
+		{name: "unsupported pending approval", osType: "debian", packageManager: "apt", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all", "pending_approval": true, "reboot_after_patch": true}, wantError: "Ubuntu hosts using APT"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,6 +83,33 @@ func TestTriggerRejectsUnsupportedOptedInRealRuns(t *testing.T) {
 	}
 }
 
+func TestTriggerInheritsPolicyRebootOnlyForEligibleHosts(t *testing.T) {
+	tests := []struct {
+		name           string
+		osType         string
+		packageManager string
+		agentVersion   string
+		body           map[string]interface{}
+		wantStatus     string
+	}{
+		{name: "Debian real run", osType: "debian", packageManager: "apt", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all"}, wantStatus: "queued"},
+		{name: "non APT real run", osType: "ubuntu", packageManager: "dnf", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all"}, wantStatus: "queued"},
+		{name: "old agent real run", osType: "ubuntu", packageManager: "apt", agentVersion: "2.1.9", body: map[string]interface{}{"patch_type": "patch_all"}, wantStatus: "queued"},
+		{name: "unsupported pending approval", osType: "debian", packageManager: "apt", agentVersion: MinRebootAfterPatchAgentVersion, body: map[string]interface{}{"patch_type": "patch_all", "pending_approval": true}, wantStatus: "pending_approval"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatchRunRebootFixture(t, true)
+			f.setHostMetadata(t, tc.osType, rebootEligibilityStringPtr(tc.packageManager), rebootEligibilityStringPtr(tc.agentVersion))
+			runID := f.trigger(t, tc.body)
+			run := f.getRun(t, runID)
+			if run.RebootAfterPatch || run.Status != tc.wantStatus {
+				t.Fatalf("run value/status = %t/%q, want false/%q", run.RebootAfterPatch, run.Status, tc.wantStatus)
+			}
+		})
+	}
+}
+
 func TestTriggerAllowsExplicitOptOutWithoutRebootSupport(t *testing.T) {
 	f := newPatchRunRebootFixture(t, true)
 	f.setHostMetadata(t, "debian", rebootEligibilityStringPtr("apt"), rebootEligibilityStringPtr("2.1.9"))
@@ -93,7 +120,7 @@ func TestTriggerAllowsExplicitOptOutWithoutRebootSupport(t *testing.T) {
 	}
 }
 
-func TestApproveRunRevalidatesEligibilityAfterSafeDryRun(t *testing.T) {
+func TestApproveRunSkipsInheritedRebootWhenHostCannotHonourIt(t *testing.T) {
 	tests := []struct {
 		name         string
 		osType       string
@@ -107,32 +134,36 @@ func TestApproveRunRevalidatesEligibilityAfterSafeDryRun(t *testing.T) {
 			f := newPatchRunRebootFixture(t, true)
 			f.setHostMetadata(t, tc.osType, rebootEligibilityStringPtr("apt"), rebootEligibilityStringPtr(tc.agentVersion))
 			sourceID := f.trigger(t, map[string]interface{}{
-				"patch_type": "patch_package", "package_name": "curl", "dry_run": true,
+				"patch_type": "patch_package", "package_name": "curl", "dry_run": true, "reboot_after_patch": true,
 			})
 			source := f.getRun(t, sourceID)
 			if !source.RebootAfterPatch || !source.DryRun {
 				t.Fatalf("safe dry run value/dry_run = %t/%t, want true/true", source.RebootAfterPatch, source.DryRun)
 			}
 
-			rec := f.approveRequest(t, sourceID, nil)
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("approval status = %d, want 400; body = %s", rec.Code, rec.Body.String())
-			}
-			if count := f.countRuns(t); count != 1 {
-				t.Fatalf("run count after rejected approval = %d, want only source run", count)
-			}
-			if source = f.getRun(t, sourceID); source.Status != "pending_validation" {
-				t.Fatalf("source status = %q, want pending_validation", source.Status)
-			}
-
-			executionID := f.approve(t, sourceID, map[string]interface{}{"reboot_after_patch": false})
+			executionID := f.approve(t, sourceID, nil)
 			execution := f.getRun(t, executionID)
 			if execution.RebootAfterPatch {
-				t.Fatal("explicit opt-out execution inherited reboot_after_patch=true")
+				t.Fatal("ineligible approval inherited reboot_after_patch=true")
 			}
-			if count := f.countRuns(t); count != 2 {
-				t.Fatalf("run count after opted-out approval = %d, want 2", count)
+			if source = f.getRun(t, sourceID); source.Status != "approved" {
+				t.Fatalf("source status = %q, want approved", source.Status)
 			}
 		})
+	}
+}
+
+func TestApproveRunRejectsExplicitRebootWhenHostCannotHonourIt(t *testing.T) {
+	f := newPatchRunRebootFixture(t, false)
+	f.setHostMetadata(t, "debian", rebootEligibilityStringPtr("apt"), rebootEligibilityStringPtr(MinRebootAfterPatchAgentVersion))
+	sourceID := f.trigger(t, map[string]interface{}{
+		"patch_type": "patch_package", "package_name": "curl", "dry_run": true,
+	})
+	rec := f.approveRequest(t, sourceID, map[string]interface{}{"reboot_after_patch": true})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Ubuntu hosts using APT") {
+		t.Fatalf("status/body = %d/%s, want 400 containing Ubuntu hosts using APT", rec.Code, rec.Body.String())
+	}
+	if count := f.countRuns(t); count != 1 {
+		t.Fatalf("run count after rejected approval = %d, want only source run", count)
 	}
 }

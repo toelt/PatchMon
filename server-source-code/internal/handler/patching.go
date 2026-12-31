@@ -144,22 +144,25 @@ func fixedTimeForLog(p *db.PatchPolicy) string {
 }
 
 // resolveTriggerRebootAfterPatch applies an explicit run override before
-// falling back to the effective policy default. A missing policy defaults to false.
-func resolveTriggerRebootAfterPatch(override *bool, policy *db.PatchPolicy) bool {
+// falling back to the effective policy default. A policy default of true
+// applies only on hosts that can reboot after patching; others inherit false.
+func resolveTriggerRebootAfterPatch(override *bool, policy *db.PatchPolicy, host *models.Host) bool {
 	if override != nil {
 		return *override
 	}
-	return policy != nil && policy.RebootAfterPatch
+	return policy != nil && policy.RebootAfterPatch && hostSupportsRebootAfterPatch(host)
 }
 
 // resolveApprovalRebootAfterPatch applies an explicit approval override before
 // copying the source run's saved choice. It deliberately does not consult the
 // current policy, so later policy edits cannot change an existing run's choice.
-func resolveApprovalRebootAfterPatch(override *bool, sourceRun *db.GetPatchRunByIDRow) bool {
+// An inherited true is skipped when this host cannot reboot, so mixed-fleet
+// approvals do not 400.
+func resolveApprovalRebootAfterPatch(override *bool, sourceRun *db.GetPatchRunByIDRow, host *models.Host) bool {
 	if override != nil {
 		return *override
 	}
-	return sourceRun != nil && sourceRun.RebootAfterPatch
+	return sourceRun != nil && sourceRun.RebootAfterPatch && hostSupportsRebootAfterPatch(host)
 }
 
 func isValidPackageName(s string) bool {
@@ -743,12 +746,12 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
-	rebootAfterPatch := resolveApprovalRebootAfterPatch(body.RebootAfterPatch, valRun)
 
 	host, ok := loadHost(w, r, h.hosts, valRun.HostID)
 	if !ok {
 		return
 	}
+	rebootAfterPatch := resolveApprovalRebootAfterPatch(body.RebootAfterPatch, valRun, host)
 	if e := selectedPatchRefusal(host, valRun.PatchType); e != nil {
 		writeRunRequestError(w, e)
 		return
@@ -1209,7 +1212,7 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 
 	orgTZ := h.resolveOrgTimezone(r.Context())
 	policy, _ := h.patchPolicies.ResolveEffectivePolicy(r.Context(), body.HostID)
-	rebootAfterPatch := resolveTriggerRebootAfterPatch(body.RebootAfterPatch, policy)
+	rebootAfterPatch := resolveTriggerRebootAfterPatch(body.RebootAfterPatch, policy, host)
 	if createOpts == nil {
 		createOpts = &store.CreateRunOpts{}
 	}

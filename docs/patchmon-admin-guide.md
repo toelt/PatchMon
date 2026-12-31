@@ -1942,16 +1942,16 @@ Other operating systems, Ubuntu derivatives, and other package managers are not 
 | Operation | Behaviour |
 |---|---|
 | Fresh trigger with explicit true/false | The explicit value wins over the policy. |
-| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. No policy means false. |
+| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. A policy default of true applies only on eligible Ubuntu/APT hosts; other hosts save false. No policy means false. |
 | Validation or pending-approval creation | The resolved choice is saved for a possible later execution, but the dry run itself never reboots. |
 | Approval with explicit true/false | The approval override wins. |
-| Approval with the field omitted | The source validation/pending run's saved choice is copied; the current policy is not consulted for this field. |
+| Approval with the field omitted | The source validation/pending run's saved choice is copied when the host can reboot; otherwise the execution saves false. The current policy is not consulted for this field. |
 | Scheduled execution and offline retries | Dispatch reloads the saved run row. The queue does not carry a second authoritative copy. |
 | Policy edited after a run was saved | The existing run keeps its saved choice. |
 
 A reusable validation run submitted for a second approval keeps its saved choice. The wizard blocks a new explicit override in that path rather than silently ignoring it; choose **Approve now** to apply an override.
 
-Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. Opted-in real runs for old agents or unsupported platforms are rejected before package changes; explicit opt-out and dry runs remain allowed. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
+Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. An explicit reboot request on an unsupported host or old agent is rejected before package changes. A policy default or copied saved choice of true is applied only on eligible Ubuntu/APT hosts; mixed-policy members inherit false and still patch. Dry runs never reboot. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
 
 #### Run Detail is not proof of a reboot
 

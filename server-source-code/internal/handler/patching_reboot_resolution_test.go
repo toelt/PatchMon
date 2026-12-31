@@ -4,28 +4,40 @@ import (
 	"testing"
 
 	"github.com/PatchMon/PatchMon/server-source-code/internal/db"
+	"github.com/PatchMon/PatchMon/server-source-code/internal/models"
 )
 
 func rebootResolutionBoolPtr(value bool) *bool { return &value }
 
+func rebootResolutionHost(osType, packageManager, agentVersion string) *models.Host {
+	return &models.Host{OSType: osType, PackageManager: &packageManager, AgentVersion: &agentVersion}
+}
+
 func TestResolveTriggerRebootAfterPatch(t *testing.T) {
+	ubuntu := rebootResolutionHost("ubuntu", "apt", MinRebootAfterPatchAgentVersion)
+	debian := rebootResolutionHost("debian", "apt", MinRebootAfterPatchAgentVersion)
+	enabled := &db.PatchPolicy{RebootAfterPatch: true}
+	disabled := &db.PatchPolicy{RebootAfterPatch: false}
 	tests := []struct {
 		name     string
 		override *bool
 		policy   *db.PatchPolicy
+		host     *models.Host
 		want     bool
 	}{
-		{name: "omitted without policy defaults false", want: false},
-		{name: "omitted inherits disabled policy", policy: &db.PatchPolicy{RebootAfterPatch: false}, want: false},
-		{name: "omitted inherits enabled policy", policy: &db.PatchPolicy{RebootAfterPatch: true}, want: true},
-		{name: "explicit true wins without policy", override: rebootResolutionBoolPtr(true), want: true},
-		{name: "explicit true overrides disabled policy", override: rebootResolutionBoolPtr(true), policy: &db.PatchPolicy{RebootAfterPatch: false}, want: true},
-		{name: "explicit false overrides enabled policy", override: rebootResolutionBoolPtr(false), policy: &db.PatchPolicy{RebootAfterPatch: true}, want: false},
-		{name: "explicit false wins without policy", override: rebootResolutionBoolPtr(false), want: false},
+		{name: "omitted without policy defaults false", host: ubuntu, want: false},
+		{name: "omitted inherits disabled policy", policy: disabled, host: ubuntu, want: false},
+		{name: "omitted inherits enabled policy on Ubuntu", policy: enabled, host: ubuntu, want: true},
+		{name: "omitted skips enabled policy on ineligible host", policy: enabled, host: debian, want: false},
+		{name: "explicit true wins without policy", override: rebootResolutionBoolPtr(true), host: ubuntu, want: true},
+		{name: "explicit true on ineligible host is still explicit", override: rebootResolutionBoolPtr(true), policy: disabled, host: debian, want: true},
+		{name: "explicit true overrides disabled policy", override: rebootResolutionBoolPtr(true), policy: disabled, host: ubuntu, want: true},
+		{name: "explicit false overrides enabled policy", override: rebootResolutionBoolPtr(false), policy: enabled, host: ubuntu, want: false},
+		{name: "explicit false wins without policy", override: rebootResolutionBoolPtr(false), host: ubuntu, want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resolveTriggerRebootAfterPatch(tc.override, tc.policy); got != tc.want {
+			if got := resolveTriggerRebootAfterPatch(tc.override, tc.policy, tc.host); got != tc.want {
 				t.Fatalf("resolveTriggerRebootAfterPatch() = %t, want %t", got, tc.want)
 			}
 		})
@@ -33,23 +45,28 @@ func TestResolveTriggerRebootAfterPatch(t *testing.T) {
 }
 
 func TestResolveApprovalRebootAfterPatch(t *testing.T) {
+	ubuntu := rebootResolutionHost("ubuntu", "apt", MinRebootAfterPatchAgentVersion)
+	debian := rebootResolutionHost("debian", "apt", MinRebootAfterPatchAgentVersion)
 	tests := []struct {
 		name      string
 		override  *bool
 		sourceRun *db.GetPatchRunByIDRow
+		host      *models.Host
 		want      bool
 	}{
-		{name: "omitted without source defaults false", want: false},
-		{name: "omitted copies disabled source", sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: false}, want: false},
-		{name: "omitted copies enabled source", sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: true}, want: true},
-		{name: "explicit true wins without source", override: rebootResolutionBoolPtr(true), want: true},
-		{name: "explicit true overrides disabled source", override: rebootResolutionBoolPtr(true), sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: false}, want: true},
-		{name: "explicit false overrides enabled source", override: rebootResolutionBoolPtr(false), sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: true}, want: false},
-		{name: "explicit false wins without source", override: rebootResolutionBoolPtr(false), want: false},
+		{name: "omitted without source defaults false", host: ubuntu, want: false},
+		{name: "omitted copies disabled source", sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: false}, host: ubuntu, want: false},
+		{name: "omitted copies enabled source on Ubuntu", sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: true}, host: ubuntu, want: true},
+		{name: "omitted skips enabled source on ineligible host", sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: true}, host: debian, want: false},
+		{name: "explicit true wins without source", override: rebootResolutionBoolPtr(true), host: ubuntu, want: true},
+		{name: "explicit true on ineligible host is still explicit", override: rebootResolutionBoolPtr(true), sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: false}, host: debian, want: true},
+		{name: "explicit true overrides disabled source", override: rebootResolutionBoolPtr(true), sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: false}, host: ubuntu, want: true},
+		{name: "explicit false overrides enabled source", override: rebootResolutionBoolPtr(false), sourceRun: &db.GetPatchRunByIDRow{RebootAfterPatch: true}, host: ubuntu, want: false},
+		{name: "explicit false wins without source", override: rebootResolutionBoolPtr(false), host: ubuntu, want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resolveApprovalRebootAfterPatch(tc.override, tc.sourceRun); got != tc.want {
+			if got := resolveApprovalRebootAfterPatch(tc.override, tc.sourceRun, tc.host); got != tc.want {
 				t.Fatalf("resolveApprovalRebootAfterPatch() = %t, want %t", got, tc.want)
 			}
 		})

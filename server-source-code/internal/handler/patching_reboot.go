@@ -14,8 +14,14 @@ const MinRebootAfterPatchAgentVersion = "2.2.0"
 // Allow pre-release builds of the minimum version, matching the other agent gates.
 const minRebootAfterPatchAgentFloor = MinRebootAfterPatchAgentVersion + "-0"
 
-// rebootAfterPatchEligibilityError rejects opted-in real runs before any run is
-// created or dispatched. Explicit opt-out and dry runs never require reboot support.
+// hostSupportsRebootAfterPatch reports whether a real run may request a reboot.
+func hostSupportsRebootAfterPatch(host *models.Host) bool {
+	return rebootAfterPatchEligibilityError(host, true, false) == nil
+}
+
+// rebootAfterPatchEligibilityError rejects an explicit reboot request on a real
+// run when the host cannot honour it. Inherited policy defaults are resolved
+// to false for those hosts instead of returning this error.
 func rebootAfterPatchEligibilityError(host *models.Host, requested, dryRun bool) *runRequestError {
 	if !requested || dryRun {
 		return nil

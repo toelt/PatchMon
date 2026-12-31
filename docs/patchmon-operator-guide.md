@@ -4136,7 +4136,7 @@ This guide covers everything you need to manage the agent after installation: CL
 
 ### Ubuntu/APT reboot compatibility {#ubuntuapt-reboot-compatibility}
 
-Reboot-after-patch requires **Ubuntu/APT and agent 2.2.0 or later**, with a working `systemctl` and sufficient privileges. The server rejects opted-in real runs for older agents and unsupported platforms before package changes. Explicit opt-out and dry runs remain compatible with older agents. A new agent fails closed if an older server does not return the completion acknowledgement, so mixed-version deployment does not trigger an unverified reboot.
+Reboot-after-patch requires **Ubuntu/APT and agent 2.2.0 or later**, with a working `systemctl` and sufficient privileges. The server rejects an **explicit** reboot request on older agents and unsupported platforms before package changes. A policy default of true applies only to eligible hosts; other hosts inherit false and still patch. Dry runs never reboot. A new agent fails closed if an older server does not return the completion acknowledgement, so mixed-version deployment does not trigger an unverified reboot.
 
 For rollback, disable new opt-ins and use a compatible server/agent build that disables emission or honoring of `reboot_after_patch` for already queued runs. Policy edits alone do not alter saved run choices. Roll back binaries before considering the down migrations: **000066** for `patch_runs`, then **000065** for `patch_policies`. See [Reboot after patching (Ubuntu/APT)](patchmon-admin-guide#reboot-after-patching-ubuntuapt) for inheritance, status meanings, and the full rollback procedure.
 
