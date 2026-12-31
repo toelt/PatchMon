@@ -19,6 +19,11 @@ import (
 // migration 000042.
 const defaultHostDownThresholdSeconds = 30
 
+// RebootAfterPatchDisconnectGrace is how long an expected Ubuntu reboot may
+// keep the agent offline without a host_down alert. Immediate WS-disconnect
+// alerts and the periodic sweep both honour it.
+const RebootAfterPatchDisconnectGrace = 10 * time.Minute
+
 // defaultUpdateIntervalMinutes is the fallback report cadence used when the
 // settings row is unreadable or unset.
 const defaultUpdateIntervalMinutes = 60
@@ -99,12 +104,16 @@ func ProcessHostStatusMonitor(ctx context.Context, d *database.DB, tenantHost st
 	recovered := map[string]time.Time{}
 
 	now := time.Now()
+	rebootGraceHosts := recentRebootAfterPatchHostIDs(ctx, d)
 	for _, host := range hostRows {
 		lastUpdate := host.LastUpdate
 		if !lastUpdate.Valid {
 			continue
 		}
 		decision := hostDownState(reg, host.ApiID, now, wsThreshold, lastUpdate.Time, reportCadenceThreshold, updateIntervalMin)
+		if _, expectedReboot := rebootGraceHosts[host.ID]; expectedReboot {
+			decision.down = false
+		}
 		isStale := decision.down
 		hostDownEnabled := host.HostDownAlertsEnabled
 
@@ -224,6 +233,10 @@ func OnDisconnect(ctx context.Context, d *database.DB, apiID string, tenantHost 
 		shouldCreate = *host.HostDownAlertsEnabled
 	}
 	if !shouldCreate {
+		return
+	}
+	if hostExpectsRebootDisconnect(ctx, d, host.ID) {
+		log.Info("host_down: skipped immediate alert for reboot-after-patch", "api_id", apiID, "host_id", host.ID)
 		return
 	}
 
@@ -361,6 +374,50 @@ func OnConnect(ctx context.Context, d *database.DB, apiID string, tenantHost str
 			}
 		}
 	}
+}
+
+func hostExpectsRebootDisconnect(ctx context.Context, d *database.DB, hostID string) bool {
+	if d == nil || hostID == "" {
+		return false
+	}
+	var exists bool
+	err := d.RawQueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM patch_runs
+  WHERE host_id = $1
+    AND status = 'completed'
+    AND reboot_after_patch = true
+    AND dry_run = false
+    AND completed_at IS NOT NULL
+    AND completed_at > NOW() - make_interval(secs => $2)
+)`, hostID, int(RebootAfterPatchDisconnectGrace.Seconds())).Scan(&exists)
+	return err == nil && exists
+}
+
+func recentRebootAfterPatchHostIDs(ctx context.Context, d *database.DB) map[string]struct{} {
+	out := make(map[string]struct{})
+	if d == nil {
+		return out
+	}
+	rows, err := d.Raw(ctx, `
+SELECT DISTINCT host_id FROM patch_runs
+WHERE status = 'completed'
+  AND reboot_after_patch = true
+  AND dry_run = false
+  AND completed_at IS NOT NULL
+  AND completed_at > NOW() - make_interval(secs => $1)`, int(RebootAfterPatchDisconnectGrace.Seconds()))
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hostID string
+		if err := rows.Scan(&hostID); err != nil {
+			return out
+		}
+		out[hostID] = struct{}{}
+	}
+	return out
 }
 
 // Detection rules recorded on host_down alert metadata so operators (and

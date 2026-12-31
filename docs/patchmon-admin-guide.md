@@ -1957,7 +1957,7 @@ Both policy and run columns default to false, so existing rows and clients that 
 
 `reboot_after_patch` is the **saved choice**. `reboot_required` is the agent's independent detection that a restart is needed. One does not imply the other.
 
-Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`.
+Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`. The same disconnect does not raise an immediate `host_down` alert; if the agent is still gone after ten minutes, the usual host-down checks apply.
 
 #### Rollback
 
