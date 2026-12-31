@@ -48,7 +48,7 @@ vi.mock("../../utils/patchingApi", () => ({
 
 import PatchWizard from "../../components/PatchWizard";
 import { packagesAPI } from "../../utils/api";
-import { patchingAPI } from "../../utils/patchingApi";
+import { patchingAPI, pollDryRunUntilDone } from "../../utils/patchingApi";
 import {
 	extraDependencies,
 	hasExtraDependencies,
@@ -107,6 +107,11 @@ const renderApproveWizard = (presetHosts, validationRunIds) =>
 	});
 
 const clickAndSettle = async (element) => {
+	await waitFor(() =>
+		expect(
+			screen.queryByText(/Loading the reboot setting/),
+		).not.toBeInTheDocument(),
+	);
 	await act(async () => {
 		fireEvent.click(element);
 	});
@@ -1455,7 +1460,7 @@ describe("PatchWizard reboot after patching", () => {
 		expect(byRun["run-h2"].reboot_after_patch).toBe(true);
 	});
 
-	it("blocks an unsupported inherited opt-in instead of submitting it", async () => {
+	const ineligibleAlpha = () =>
 		patchingAPI.getPreviewRun.mockImplementation((hostId) =>
 			Promise.resolve(
 				hostId === "h1"
@@ -1467,19 +1472,130 @@ describe("PatchWizard reboot after patching", () => {
 					: PREVIEWS[hostId],
 			),
 		);
+
+	it("patches a host that cannot reboot when the choice is only inherited", async () => {
+		ineligibleAlpha();
 		renderTiming();
-		const alpha = await screen.findByRole("combobox", {
-			name: "Reboot after patching for alpha",
-		});
+		await screen.findByText(/patched without a reboot. Agent is too old/);
+		const alpha = rebootSelect("alpha");
 		expect(alpha.querySelector('option[value="true"]').disabled).toBe(true);
-		expect(screen.getByText("Agent is too old")).toBeInTheDocument();
+		expect(alpha.querySelector('option[value="inherit"]').textContent).toBe(
+			"Policy default (on)",
+		);
+		expect(screen.queryByText(/^Enabled/)).not.toBeInTheDocument();
+		expect(
+			screen.queryByText(/may be unavailable while they restart/),
+		).not.toBeInTheDocument();
 		await goSubmit();
 		await clickAndSettle(confirmButton());
-		await waitFor(() =>
-			expect(
-				screen.getByText(/Reboot after patching is unavailable for alpha/),
-			).toBeInTheDocument(),
+		await waitFor(() => expect(patchingAPI.trigger).toHaveBeenCalledTimes(2));
+		expect(patchingAPI.trigger.mock.calls[0][4]).not.toHaveProperty(
+			"reboot_after_patch",
 		);
+	});
+
+	it("shows Unknown and blocks submitting until a failed preview is retried", async () => {
+		patchingAPI.getPreviewRun.mockRejectedValue(new Error("timeout"));
+		renderWizard([HOSTS[0]], { initialStep: 0 });
+		await screen.findByText(/Could not load the reboot setting/);
+		expect(screen.getByText("Unknown (policy default)")).toBeInTheDocument();
+		expect(screen.queryByText(/^Disabled/)).not.toBeInTheDocument();
+		await goSubmit();
+		await clickAndSettle(confirmButton());
+		expect(
+			screen.getByText(/The reboot setting for alpha is not known yet/),
+		).toBeInTheDocument();
 		expect(patchingAPI.trigger).not.toHaveBeenCalled();
+
+		patchingAPI.getPreviewRun.mockResolvedValue(PREVIEWS.h1);
+		await clickAndSettle(screen.getByRole("button", { name: "Retry" }));
+		await screen.findByText("Enabled (policy default)");
+		expect(
+			screen.getByText(/may be unavailable while they restart/),
+		).toBeInTheDocument();
+		await clickAndSettle(confirmButton());
+		await waitFor(() => expect(patchingAPI.trigger).toHaveBeenCalledTimes(1));
+	});
+
+	it("submits an explicit opt-out while the preview is unknown", async () => {
+		patchingAPI.getPreviewRun.mockRejectedValue(new Error("timeout"));
+		renderWizard([HOSTS[0]], { initialStep: 0 });
+		await screen.findByText(/Could not load the reboot setting/);
+		fireEvent.change(rebootSelect("alpha"), { target: { value: "false" } });
+		await goSubmit();
+		await clickAndSettle(confirmButton());
+		await waitFor(() => expect(patchingAPI.trigger).toHaveBeenCalledTimes(1));
+		expect(patchingAPI.trigger.mock.calls[0][4].reboot_after_patch).toBe(false);
+	});
+
+	it("shows the choice saved on the run when approving, not the policy", async () => {
+		renderWizard(REBOOT_HOSTS, {
+			mode: "approve",
+			patchType: "patch_package",
+			packageNames: ["curl"],
+			lockPackages: true,
+			validationRunIds: ["run-h1", "run-h2"],
+			packagesByRun: { "run-h1": ["curl"], "run-h2": ["curl"] },
+			rebootAfterPatchByRun: { "run-h1": false, "run-h2": true },
+			initialStep: 0,
+		});
+		await screen.findByText("Enabled (saved choice)");
+		expect(screen.getByText("Disabled (saved choice)")).toBeInTheDocument();
+		const label = (host) =>
+			rebootSelect(host).querySelector('option[value="inherit"]').textContent;
+		expect(label("alpha")).toBe("Saved with the run (off)");
+		expect(label("bravo")).toBe("Saved with the run (on)");
+		expect(
+			screen.getByText(/may be unavailable while they restart/),
+		).toBeInTheDocument();
+		await goSubmit();
+		expect(screen.getByText("Enabled (saved choice)")).toBeInTheDocument();
+		await clickAndSettle(confirmButton());
+		await waitFor(() =>
+			expect(patchingAPI.approveRun).toHaveBeenCalledTimes(2),
+		);
+		for (const call of patchingAPI.approveRun.mock.calls) {
+			expect(call[1]).not.toHaveProperty("reboot_after_patch");
+		}
+	});
+
+	it("reuses a validation run with the choice the server saved on it", async () => {
+		ineligibleAlpha();
+		patchingAPI.trigger.mockResolvedValue({
+			patch_run_id: "val-h1",
+			reboot_after_patch: false,
+		});
+		pollDryRunUntilDone.mockResolvedValue({
+			status: "validated",
+			packages_affected: ["curl"],
+			shell_output: "",
+		});
+		const { onSuccess } = renderWizard([HOSTS[0]], {
+			patchType: "patch_package",
+			packageNames: ["curl"],
+			lockPackages: true,
+			initialStep: 0,
+		});
+		await clickAndSettle(
+			screen.getByRole("button", { name: /Run validation/ }),
+		);
+		await clickAndSettle(await screen.findByRole("button", { name: /^Next/ }));
+		await screen.findByText("Disabled (saved choice)");
+		fireEvent.change(rebootSelect("alpha"), { target: { value: "false" } });
+		await clickAndSettle(screen.getByRole("button", { name: "Next" }));
+		await clickAndSettle(
+			screen.getByRole("button", { name: /Submit for approval/ }),
+		);
+		await clickAndSettle(screen.getByRole("button", { name: "Next" }));
+		const triggersBefore = patchingAPI.trigger.mock.calls.length;
+		await clickAndSettle(
+			screen.getByRole("button", { name: /Submit for approval/ }),
+		);
+		expect(
+			screen.queryByText(/keep their saved reboot choice/),
+		).not.toBeInTheDocument();
+		expect(patchingAPI.trigger).toHaveBeenCalledTimes(triggersBefore);
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(onSuccess.mock.calls[0][1].runs[0].runId).toBe("val-h1");
 	});
 });

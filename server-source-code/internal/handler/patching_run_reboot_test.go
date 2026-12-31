@@ -128,6 +128,10 @@ func (f *patchRunRebootFixture) approveRequest(t *testing.T, sourceRunID string,
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f.approveRaw(sourceRunID, payload)
+}
+
+func (f *patchRunRebootFixture) approveRaw(sourceRunID string, payload []byte) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/patching/runs/"+sourceRunID+"/approve", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	routeCtx := chi.NewRouteContext()
@@ -309,5 +313,68 @@ func TestApproveRunRebootAfterPatchSurvivesPolicyEdits(t *testing.T) {
 				t.Errorf("execution reboot_after_patch = %t, want source value %t", execution.RebootAfterPatch, tc.initialDefault)
 			}
 		})
+	}
+}
+
+func TestApproveRunBodyDecoding(t *testing.T) {
+	tests := []struct {
+		name     string
+		payload  string
+		wantCode int
+		wantRuns int
+	}{
+		{name: "string instead of boolean", payload: `{"reboot_after_patch":"false"}`, wantCode: http.StatusBadRequest, wantRuns: 1},
+		{name: "truncated", payload: `{"reboot_after_patch":fal`, wantCode: http.StatusBadRequest, wantRuns: 1},
+		{name: "empty body", payload: "", wantCode: http.StatusOK, wantRuns: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatchRunRebootFixture(t, true)
+			sourceID := f.trigger(t, map[string]interface{}{"patch_type": "patch_all", "pending_approval": true})
+			rec := f.approveRaw(sourceID, []byte(tc.payload))
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if got := f.countRuns(t); got != tc.wantRuns {
+				t.Fatalf("runs on host = %d, want %d", got, tc.wantRuns)
+			}
+		})
+	}
+}
+
+func TestTriggerAndApproveReturnResolvedRebootAfterPatch(t *testing.T) {
+	resolved := func(t *testing.T, rec *httptest.ResponseRecorder) bool {
+		t.Helper()
+		var resp struct {
+			RebootAfterPatch *bool `json:"reboot_after_patch"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || resp.RebootAfterPatch == nil {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		return *resp.RebootAfterPatch
+	}
+	f := newPatchRunRebootFixture(t, true)
+	rec := f.triggerRequest(t, map[string]interface{}{"pending_approval": true})
+	if !resolved(t, rec) {
+		t.Error("pending approval did not return the inherited policy default")
+	}
+	var created struct {
+		PatchRunID string `json:"patch_run_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if resolved(t, f.approveRequest(t, created.PatchRunID, map[string]interface{}{"reboot_after_patch": false})) {
+		t.Error("approval did not return the override")
+	}
+
+	apt, version := "apt", MinRebootAfterPatchAgentVersion
+	debian := newPatchRunRebootFixture(t, true)
+	debian.setHostMetadata(t, "debian", &apt, &version)
+	if resolved(t, debian.triggerRequest(t, nil)) {
+		t.Error("an ineligible host must return false for an inherited default")
 	}
 }

@@ -79,20 +79,85 @@ const stillRunningRow = (patchRunId) => ({
 
 const isWindowsTarget = (target) => isWindowsOs(target?.osType);
 
-const getRebootAfterPatchValue = (override, preview) => {
-	if (typeof override === "boolean") return override;
-	return preview?.reboot_after_patch === true;
+const inheritedReboot = (preview, savedChoice) => {
+	if (typeof savedChoice === "boolean") return savedChoice;
+	return preview ? preview.reboot_after_patch === true : null;
 };
 
-const isRebootAfterPatchBlocked = (override, preview) => {
-	if (!getRebootAfterPatchValue(override, preview)) return false;
-	// Explicit opt-in requires confirmed eligibility. An inherited opt-in is
-	// blocked only when the preview positively reports it as unsupported;
-	// otherwise the server remains authoritative and applies its own gate.
+const resolveReboot = (override, preview, savedChoice) => {
+	const supported = preview?.reboot_after_patch_supported === true;
 	if (typeof override === "boolean") {
-		return preview?.reboot_after_patch_supported !== true;
+		return {
+			value: override,
+			source: "override",
+			blocked: override && !supported,
+			ineligible: false,
+		};
 	}
-	return preview ? preview.reboot_after_patch_supported !== true : false;
+	const inherited = inheritedReboot(preview, savedChoice);
+	const unknown = inherited === null || (inherited && !preview);
+	return {
+		value: unknown ? null : inherited && supported,
+		source:
+			typeof savedChoice === "boolean" ? "saved choice" : "policy default",
+		blocked: unknown,
+		ineligible: !unknown && inherited && !supported,
+	};
+};
+
+const rebootInheritLabel = (preview, savedChoice) => {
+	const inherited = inheritedReboot(preview, savedChoice);
+	const name =
+		typeof savedChoice === "boolean" ? "Saved with the run" : "Policy default";
+	return `${name} (${inherited === null ? "unknown" : inherited ? "on" : "off"})`;
+};
+
+const rebootNotice = (reboot, preview, previewFailed) => {
+	if (reboot.ineligible) {
+		return `This host will be patched without a reboot. ${preview.reboot_after_patch_reason || ""}`.trim();
+	}
+	if (!reboot.blocked) return null;
+	if (preview) {
+		return (
+			preview.reboot_after_patch_reason ||
+			"Reboot support could not be confirmed for this host."
+		);
+	}
+	return previewFailed
+		? "Could not load the reboot setting for this host."
+		: "Loading the reboot setting for this host.";
+};
+
+const RebootStatus = ({
+	reboot,
+	preview,
+	previewFailed,
+	onRetry,
+	className,
+}) => {
+	const notice = rebootNotice(reboot, preview, previewFailed);
+	const state =
+		reboot.value === null ? "Unknown" : reboot.value ? "Enabled" : "Disabled";
+	return (
+		<>
+			<p className={className}>{`${state} (${reboot.source})`}</p>
+			{notice && (
+				<p
+					role={
+						reboot.blocked && (preview || previewFailed) ? "alert" : undefined
+					}
+					className="mt-1 text-[11px] text-amber-700 dark:text-amber-400"
+				>
+					{notice}
+					{previewFailed && !preview && (
+						<button type="button" onClick={onRetry} className="ml-1 underline">
+							Retry
+						</button>
+					)}
+				</p>
+			)}
+		</>
+	);
 };
 
 const rebootAfterPatchBody = (override) =>
@@ -201,6 +266,7 @@ export default function PatchWizard({
 	packagesByRun,
 	patchTypeByRun,
 	windowsScopeByRun,
+	rebootAfterPatchByRun,
 	packageMeta,
 }) {
 	const queryClient = useQueryClient();
@@ -746,29 +812,23 @@ export default function PatchWizard({
 		return map;
 	}, [previewQueries, previewHostIds, selectedTargets]);
 
+	const previewFailedByTarget = useMemo(() => {
+		const map = {};
+		for (const t of selectedTargets) {
+			map[t.id] =
+				previewQueries[previewHostIds.indexOf(t.hostId)]?.isError === true;
+		}
+		return map;
+	}, [previewQueries, previewHostIds, selectedTargets]);
+	const retryPreview = (target) =>
+		previewQueries[previewHostIds.indexOf(target.hostId)]?.refetch();
+
 	const rebootEligibleTargets = useMemo(
 		() =>
 			selectedTargets.filter(
 				(t) => previewByTarget[t.id]?.reboot_after_patch_supported === true,
 			),
 		[selectedTargets, previewByTarget],
-	);
-	const rebootBulkValues = rebootEligibleTargets.map((t) =>
-		getRebootAfterPatchValue(rebootOverrides[t.id], previewByTarget[t.id]),
-	);
-	const rebootBulkChecked =
-		rebootBulkValues.length > 0 && rebootBulkValues.every(Boolean);
-	const rebootBulkMixed =
-		rebootBulkValues.length > 1 &&
-		rebootBulkValues.some((value) => value !== rebootBulkValues[0]);
-	const rebootBulkRef = useRef(null);
-	useEffect(() => {
-		if (rebootBulkRef.current) {
-			rebootBulkRef.current.indeterminate = rebootBulkMixed;
-		}
-	}, [rebootBulkMixed]);
-	const hasRebootDowntime = selectedTargets.some((t) =>
-		getRebootAfterPatchValue(rebootOverrides[t.id], previewByTarget[t.id]),
 	);
 
 	// selectedPkgs is what the user actually wants to patch (after the Select
@@ -839,6 +899,36 @@ export default function PatchWizard({
 				: null;
 		},
 		[validationByTarget, selectionKey],
+	);
+
+	const savedRebootChoice = (target) => {
+		if (isApprove) return rebootAfterPatchByRun?.[target.runId];
+		return reusableRunId(target)
+			? validationByTarget[target.id]?.saved_reboot
+			: undefined;
+	};
+	const rebootFor = (target) =>
+		resolveReboot(
+			rebootOverrides[target.id],
+			previewByTarget[target.id],
+			savedRebootChoice(target),
+		);
+	const rebootBulkValues = rebootEligibleTargets.map(
+		(t) => rebootFor(t).value === true,
+	);
+	const rebootBulkChecked =
+		rebootBulkValues.length > 0 && rebootBulkValues.every(Boolean);
+	const rebootBulkMixed =
+		rebootBulkValues.length > 1 &&
+		rebootBulkValues.some((value) => value !== rebootBulkValues[0]);
+	const rebootBulkRef = useRef(null);
+	useEffect(() => {
+		if (rebootBulkRef.current) {
+			rebootBulkRef.current.indeterminate = rebootBulkMixed;
+		}
+	}, [rebootBulkMixed]);
+	const hasRebootDowntime = selectedTargets.some(
+		(t) => rebootFor(t).value === true,
 	);
 
 	const approvableRunCount = useMemo(
@@ -989,6 +1079,7 @@ export default function PatchWizard({
 							...prev[target.id],
 							patch_run_id: runId,
 							selection,
+							saved_reboot: res.reboot_after_patch,
 						},
 					}));
 					const result = await pollDryRunUntilDone(runId, {
@@ -1009,7 +1100,12 @@ export default function PatchWizard({
 					if (!result) return;
 					setValidationByTarget((prev) => ({
 						...prev,
-						[target.id]: { ...result, patch_run_id: runId, selection },
+						[target.id]: {
+							...result,
+							patch_run_id: runId,
+							selection,
+							saved_reboot: res.reboot_after_patch,
+						},
 					}));
 				} catch (err) {
 					if (signal.aborted) return;
@@ -1060,11 +1156,8 @@ export default function PatchWizard({
 			finishAndClose(submitResultByTarget);
 			return;
 		}
-		const blockedRebootTarget = pending.find((target) =>
-			isRebootAfterPatchBlocked(
-				rebootOverrides[target.id],
-				previewByTarget[target.id],
-			),
+		const blockedRebootTarget = pending.find(
+			(target) => rebootFor(target).blocked,
 		);
 		if (blockedRebootTarget) {
 			const hostLabel =
@@ -1072,7 +1165,9 @@ export default function PatchWizard({
 				blockedRebootTarget.hostname ||
 				blockedRebootTarget.hostId;
 			setError(
-				`Reboot after patching is unavailable for ${hostLabel}. Choose "Do not reboot" or use a disabled policy default.`,
+				rebootFor(blockedRebootTarget).value === null
+					? `The reboot setting for ${hostLabel} is not known yet. Wait for it to load, retry it, or choose "Do not reboot".`
+					: `Reboot after patching is unavailable for ${hostLabel}. Choose "Do not reboot" or the inherited setting.`,
 			);
 			return;
 		}
@@ -1081,11 +1176,12 @@ export default function PatchWizard({
 			pending.some(
 				(target) =>
 					reusableRunId(target) &&
-					typeof rebootOverrides[target.id] === "boolean",
+					typeof rebootOverrides[target.id] === "boolean" &&
+					rebootOverrides[target.id] !== savedRebootChoice(target),
 			)
 		) {
 			setError(
-				"Existing validation runs keep their saved reboot choice when submitted for approval. Use the policy default, or approve now to override it.",
+				"Existing validation runs keep their saved reboot choice when submitted for approval. Use the saved choice, or approve now to override it.",
 			);
 			return;
 		}
@@ -2190,16 +2286,8 @@ export default function PatchWizard({
 								const hostLabel =
 									target.friendly_name || target.hostname || target.hostId;
 								const rebootOverride = rebootOverrides[target.id];
-								const rebootValue = getRebootAfterPatchValue(
-									rebootOverride,
-									preview,
-								);
 								const rebootSupported =
 									preview?.reboot_after_patch_supported === true;
-								const rebootBlocked = isRebootAfterPatchBlocked(
-									rebootOverride,
-									preview,
-								);
 								return (
 									<div
 										key={target.id}
@@ -2282,30 +2370,23 @@ export default function PatchWizard({
 														className="w-full text-sm rounded border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-white py-1 px-2"
 													>
 														<option value="inherit">
-															{preview
-																? `Policy default (${preview.reboot_after_patch ? "on" : "off"})`
-																: "Policy default"}
+															{rebootInheritLabel(
+																preview,
+																savedRebootChoice(target),
+															)}
 														</option>
 														<option value="true" disabled={!rebootSupported}>
 															Reboot
 														</option>
 														<option value="false">Do not reboot</option>
 													</select>
-													<p className="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400">
-														{rebootValue ? "Enabled" : "Disabled"}
-														{typeof rebootOverride === "boolean"
-															? " (override)"
-															: " (policy default)"}
-													</p>
-													{rebootBlocked && (
-														<p
-															role="alert"
-															className="mt-1 text-[11px] text-amber-700 dark:text-amber-400"
-														>
-															{preview?.reboot_after_patch_reason ||
-																"Reboot support could not be confirmed for this host."}
-														</p>
-													)}
+													<RebootStatus
+														reboot={rebootFor(target)}
+														preview={preview}
+														previewFailed={previewFailedByTarget[target.id]}
+														onRetry={() => retryPreview(target)}
+														className="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400"
+													/>
 												</div>
 												<div className="shrink-0">
 													<p className="text-xs font-medium text-secondary-500 dark:text-secondary-400 mb-1 flex items-center gap-1">
@@ -2645,15 +2726,6 @@ export default function PatchWizard({
 
 								const hostLabel =
 									target.friendly_name || target.hostname || target.hostId;
-								const rebootOverride = rebootOverrides[target.id];
-								const rebootValue = getRebootAfterPatchValue(
-									rebootOverride,
-									preview,
-								);
-								const rebootBlocked = isRebootAfterPatchBlocked(
-									rebootOverride,
-									preview,
-								);
 
 								return (
 									<div
@@ -2852,21 +2924,13 @@ export default function PatchWizard({
 													<p className="text-xs font-medium text-secondary-500 dark:text-secondary-400 mb-1">
 														Reboot after patching
 													</p>
-													<p className="text-sm text-secondary-800 dark:text-secondary-200">
-														{rebootValue ? "Enabled" : "Disabled"}
-														{typeof rebootOverride === "boolean"
-															? " (override)"
-															: " (policy default)"}
-													</p>
-													{rebootBlocked && (
-														<p
-															role="alert"
-															className="mt-1 text-[11px] text-amber-700 dark:text-amber-400"
-														>
-															{preview?.reboot_after_patch_reason ||
-																"Reboot support could not be confirmed for this host."}
-														</p>
-													)}
+													<RebootStatus
+														reboot={rebootFor(target)}
+														preview={preview}
+														previewFailed={previewFailedByTarget[target.id]}
+														onRetry={() => retryPreview(target)}
+														className="text-sm text-secondary-800 dark:text-secondary-200"
+													/>
 												</div>
 												<div className="shrink-0">
 													<p className="text-xs font-medium text-secondary-500 dark:text-secondary-400 mb-1 flex items-center gap-1">

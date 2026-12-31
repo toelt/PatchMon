@@ -1931,10 +1931,17 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 
 Other operating systems, Ubuntu derivatives, and other package managers are not supported by this first implementation. The host must report Ubuntu/APT metadata, have a compatible agent, and provide a working `systemctl`. If those checks fail at reboot time, or containers, read-only systems, and restricted environments reject the reboot command, the patch remains `completed`. The agent logs `Patch run completed but reboot preflight failed` or `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
 
+Before rebooting, the agent takes the dpkg frontend lock, so it does not restart the host while unattended-upgrades or a manual `apt` is installing packages. It waits until the lock is free, without a time limit, and then reboots. A reboot command that fails is tried three times.
+
+If another patch run started on the host in the meantime, the reboot waits for that run to finish. It is cancelled when that run fails or is stopped, because packages may be half-configured. Once the agent has decided to reboot, it refuses new patch runs until the host is back.
+
+If the host needs a restart and the reboot is still waiting for the package manager after five minutes, or cannot happen at all, the server sends the **Reboot Required** notification with the reason.
+
 #### Controls and downtime
 
 - **Patching → Policies** has a **Reboot after patching** checkbox. It is off by default and supplies the default for runs that inherit the policy. The policy list shows whether the default is enabled.
-- The Patch Wizard has a per-host choice: **inherit the policy default**, **Reboot** (explicit true), or **Do not reboot** (explicit false). A bulk checkbox supports mixed fleets but changes only eligible hosts.
+- The Patch Wizard has a per-host choice: **inherit the policy default**, **Reboot** (explicit true), or **Do not reboot** (explicit false). A bulk checkbox supports mixed fleets but changes only eligible hosts. When approving an existing run, the inherited value is the choice saved on that run, not the current policy.
+- A host that cannot reboot is still patched when the reboot is only inherited; the wizard shows it as disabled with the reason. If the wizard cannot load a host's setting, it shows **Unknown** and does not submit until the setting loads or you choose explicitly.
 - Enabled hosts show a downtime warning: they can be unavailable while restarting. Dry runs, failed runs, cancelled runs, and stopped runs never reboot.
 
 #### Inheritance and compatibility
@@ -1949,7 +1956,7 @@ Other operating systems, Ubuntu derivatives, and other package managers are not 
 | Scheduled execution and offline retries | Dispatch reloads the saved run row. The queue does not carry a second authoritative copy. |
 | Policy edited after a run was saved | The existing run keeps its saved choice. |
 
-A reusable validation run submitted for a second approval keeps its saved choice. The wizard blocks a new explicit override in that path rather than silently ignoring it; choose **Approve now** to apply an override.
+A reusable validation run submitted for a second approval keeps its saved choice. The wizard blocks an explicit override that differs from the saved choice in that path rather than silently ignoring it; choose **Approve now** to apply an override.
 
 Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. An explicit reboot request on an unsupported host or old agent is rejected before package changes. A policy default or copied saved choice of true is applied only on eligible Ubuntu/APT hosts; mixed-policy members inherit false and still patch. Dry runs never reboot. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
 
@@ -1957,13 +1964,13 @@ Both policy and run columns default to false, so existing rows and clients that 
 
 `reboot_after_patch` is the **saved choice**. `reboot_required` is the agent's independent detection that a restart is needed. One does not imply the other.
 
-Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`. The same disconnect does not raise an immediate `host_down` alert; if the agent is still gone after ten minutes, the usual host-down checks apply.
+Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`. The reboot is not reported as `host_down` when the host is back within the **Alert delay** of that alert type, 120 seconds by default. Raise it in **Reporting → Alert Lifecycle** if your hosts take longer to boot. A run that reboots the host itself does not send the **Reboot Required** notification unless the reboot is held up. Runs without a reboot send it whenever the host needs one.
 
 #### Rollback
 
 1. Disable **Reboot after patching** on policies and choose **Do not reboot** for future wizard runs. This prevents new opt-ins but **does not change existing runs**.
 2. For already queued, scheduled, or pending opted-in runs, delete them where the normal run-status rules allow it, or deploy a compatible server/agent build that disables emission or honoring of the field. Editing policies alone is insufficient. A reboot command already issued cannot be cancelled from the UI.
-3. Roll back application binaries before considering schema rollback. The down migrations are **000066** (`patch_runs`) and then **000065** (`patch_policies`); do not run them while binaries that expect those columns are still active.
+3. Roll back application binaries before considering schema rollback. The down migrations are **000067** (`host_down` alert delay), **000066** (`patch_runs`) and then **000065** (`patch_policies`); do not run them while binaries that expect those columns are still active.
 
 ---
 

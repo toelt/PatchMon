@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -14,17 +15,29 @@ var (
 	activePatchRuns     int
 	agentUpdateDeferred bool
 	agentUpdating       bool
+	hostRebooting       bool
+	deferredReboot      func() bool
+	deferredRebootRunID string
+	otherPatchRunFailed bool
 	agentUpdater        = updateAgent
 )
 
-const msgAgentUpdating = "Agent update in progress, retry shortly"
+var (
+	errRebootDeferred  = errors.New("another patch run is active")
+	errRebootWithdrawn = errors.New("another patch run on this host failed or was stopped")
+)
+
+const (
+	msgAgentUpdating = "Agent update in progress, retry shortly"
+	msgHostRebooting = "The host is about to reboot after a patch run, retry once it is back"
+)
 
 // beginPatchRun marks a patch run active, or refuses it while an agent update is running,
 // since the update ends the process. The returned func ends the run and applies any agent
 // update that arrived meanwhile, after the run's post-patch report.
 func beginPatchRun() (end func(), ok bool) {
 	patchUpdateMu.Lock()
-	if agentUpdating {
+	if agentUpdating || hostRebooting {
 		patchUpdateMu.Unlock()
 		return nil, false
 	}
@@ -33,7 +46,24 @@ func beginPatchRun() (end func(), ok bool) {
 	return func() {
 		patchUpdateMu.Lock()
 		activePatchRuns--
-		apply := activePatchRuns == 0 && agentUpdateDeferred
+		if activePatchRuns == 0 {
+			otherPatchRunFailed = false
+		}
+		var reboot func() bool
+		if activePatchRuns == 0 && !hostRebooting && deferredReboot != nil {
+			reboot, deferredReboot = deferredReboot, nil
+			hostRebooting = true
+		}
+		patchUpdateMu.Unlock()
+		if reboot != nil {
+			logger.Info("Last active patch run finished, applying the deferred reboot")
+			if reboot() {
+				return
+			}
+			releaseReboot()
+		}
+		patchUpdateMu.Lock()
+		apply := activePatchRuns == 0 && !hostRebooting && agentUpdateDeferred
 		if apply {
 			agentUpdateDeferred = false
 			agentUpdating = true
@@ -51,7 +81,7 @@ func beginPatchRun() (end func(), ok bool) {
 // updateAgentUnlessPatching updates the agent now, or defers it while a patch run is active.
 func updateAgentUnlessPatching() (deferred bool, err error) {
 	patchUpdateMu.Lock()
-	if activePatchRuns > 0 {
+	if activePatchRuns > 0 || hostRebooting {
 		agentUpdateDeferred = true
 		patchUpdateMu.Unlock()
 		logger.Info("Deferring agent update until the patch run finishes")
@@ -70,6 +100,48 @@ func runAgentUpdate() error {
 	agentUpdating = false
 	patchUpdateMu.Unlock()
 	return err
+}
+
+func claimReboot(patchRunID string, reboot func() bool) error {
+	patchUpdateMu.Lock()
+	defer patchUpdateMu.Unlock()
+	if otherPatchRunFailed {
+		return errRebootWithdrawn
+	}
+	if activePatchRuns > 1 {
+		deferredReboot, deferredRebootRunID = reboot, patchRunID
+		return errRebootDeferred
+	}
+	deferredReboot = nil
+	hostRebooting = true
+	return nil
+}
+
+func releaseReboot() {
+	patchUpdateMu.Lock()
+	hostRebooting = false
+	patchUpdateMu.Unlock()
+}
+
+func withdrawRebootAfterFailedRun() {
+	patchUpdateMu.Lock()
+	dropped, runID := deferredReboot != nil, deferredRebootRunID
+	deferredReboot, deferredRebootRunID = nil, ""
+	otherPatchRunFailed = activePatchRuns > 1
+	patchUpdateMu.Unlock()
+	if dropped {
+		logger.WithError(errRebootWithdrawn).Warn("Deferred reboot after patching skipped")
+		reportRebootBlocked(runID, "the reboot was cancelled because "+errRebootWithdrawn.Error())
+	}
+}
+
+func patchRunRefusal() string {
+	patchUpdateMu.Lock()
+	defer patchUpdateMu.Unlock()
+	if hostRebooting {
+		return msgHostRebooting
+	}
+	return msgAgentUpdating
 }
 
 func rejectPatchRun(patchRunID, reason string) {

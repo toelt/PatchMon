@@ -507,7 +507,7 @@ func runServiceLoop(stopCh <-chan struct{}) error {
 			case "run_patch":
 				endPatchRun, ok := beginPatchRun()
 				if !ok {
-					go rejectPatchRun(m.patchRunID, msgAgentUpdating)
+					go rejectPatchRun(m.patchRunID, patchRunRefusal())
 					break
 				}
 				go func(msg wsMsg) {
@@ -517,6 +517,9 @@ func runServiceLoop(stopCh <-chan struct{}) error {
 						err = runPatchWindows(msg.patchRunID, msg.windowsPatch, msg.patchParseError)
 					} else {
 						err = runPatch(msg.patchRunID, msg.patchType, msg.packageNames, msg.dryRun, msg.rebootAfterPatch)
+					}
+					if err != nil && !msg.dryRun {
+						withdrawRebootAfterFailedRun()
 					}
 					switch {
 					case errors.Is(err, errPatchRunStopped):
@@ -3001,9 +3004,7 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, 
 		}
 	}
 
-	rebootCtx, rebootCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer rebootCancel()
-	return maybeRebootAfterPatch(rebootCtx, patchRunID, dryRun, wasStopped, stepErr, rebootRequested, completionAck, ubuntuRebootRuntimePreflight(pkgManager), nil)
+	return maybeRebootAfterPatch(context.Background(), patchRunID, dryRun, wasStopped, stepErr, rebootRequested, completionAck, ubuntuRebootRuntimePreflight(pkgManager), nil)
 }
 
 // The final stage gets its own deadline, started after the run: a run lasts far longer.

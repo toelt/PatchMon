@@ -1835,13 +1835,25 @@
 								"required": ["host_id", "patch_type"],
 								"properties": {
 									"host_id": { "type": "string", "format": "uuid" },
-									"patch_type": { "type": "string", "enum": ["patch_all", "patch_package"] },
+									"patch_type": {
+										"type": "string",
+										"enum": ["patch_all", "patch_package"]
+									},
 									"package_name": { "type": "string" },
-									"package_names": { "type": "array", "items": { "type": "string" } },
+									"package_names": {
+										"type": "array",
+										"items": { "type": "string" }
+									},
 									"dry_run": { "type": "boolean" },
 									"pending_approval": { "type": "boolean" },
-									"schedule_override": { "type": "string", "enum": ["immediate"] },
-									"reboot_after_patch": { "type": "boolean", "description": "Omitted inherits the policy default for eligible Ubuntu/APT hosts. Explicit true is rejected on unsupported hosts for real runs. Explicit false opts out." }
+									"schedule_override": {
+										"type": "string",
+										"enum": ["immediate"]
+									},
+									"reboot_after_patch": {
+										"type": "boolean",
+										"description": "Omitted inherits the policy default for eligible Ubuntu/APT hosts. Explicit true is rejected on unsupported hosts for real runs. Explicit false opts out."
+									}
 								}
 							},
 							"example": {
@@ -1903,7 +1915,10 @@
 							"schema": {
 								"type": "object",
 								"properties": {
-									"schedule_override": { "type": "string", "enum": ["immediate"] },
+									"schedule_override": {
+										"type": "string",
+										"enum": ["immediate"]
+									},
 									"reboot_after_patch": { "type": "boolean" }
 								}
 							},
@@ -1982,7 +1997,10 @@
 								"properties": {
 									"name": { "type": "string" },
 									"description": { "type": "string" },
-									"patch_delay_type": { "type": "string", "enum": ["immediate", "delayed", "fixed_time"] },
+									"patch_delay_type": {
+										"type": "string",
+										"enum": ["immediate", "delayed", "fixed_time"]
+									},
 									"delay_minutes": { "type": "integer" },
 									"fixed_time_utc": { "type": "string", "example": "03:00" },
 									"reboot_after_patch": { "type": "boolean" }
@@ -2037,7 +2055,10 @@
 								"properties": {
 									"name": { "type": "string" },
 									"description": { "type": "string" },
-									"patch_delay_type": { "type": "string", "enum": ["immediate", "delayed", "fixed_time"] },
+									"patch_delay_type": {
+										"type": "string",
+										"enum": ["immediate", "delayed", "fixed_time"]
+									},
 									"delay_minutes": { "type": "integer" },
 									"fixed_time_utc": { "type": "string" },
 									"reboot_after_patch": { "type": "boolean" }

@@ -5359,7 +5359,7 @@ Optional boolean on trigger, approve, and policy create/update. Omitted is not t
 | `true` | Request a reboot after a successful real patch. Rejected with `400` if the host is not Ubuntu/APT or the agent is older than 2.2.0. Dry runs never reboot; the value is saved for a later approval. |
 | `false` | Do not reboot. Overrides an enabled policy. Allowed on every host, including older agents. |
 
-Run list and detail responses include `reboot_after_patch` as the **saved choice**, not proof that a reboot completed. Preview (`GET /patching/preview-run?host_id=`) adds `reboot_after_patch_supported` and `reboot_after_patch_reason`.
+Trigger, approve, run list and run detail responses include `reboot_after_patch` as the **saved choice**, not proof that a reboot completed. Preview (`GET /patching/preview-run?host_id=`) adds `reboot_after_patch_supported` and `reboot_after_patch_reason`.
 
 ### Trigger a run
 
@@ -5405,7 +5405,7 @@ curl -s -X POST https://patchmon.example.com/api/v1/patching/trigger \
 }
 ```
 
-Omit `reboot_after_patch` to copy the validation or pending-approval run's saved choice (skipped to `false` if this host cannot reboot). Send `false` to patch without a reboot; send `true` only when the host is eligible.
+Omit `reboot_after_patch` to copy the validation or pending-approval run's saved choice (skipped to `false` if this host cannot reboot). Send `false` to patch without a reboot; send `true` only when the host is eligible. The body may be empty; malformed JSON or a wrongly typed value returns `400`.
 
 ### Policies
 

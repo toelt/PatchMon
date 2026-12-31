@@ -264,6 +264,7 @@ const Patching = () => {
 		},
 		patchType: run.patch_type,
 		windowsScope: run.windows_scope || null,
+		rebootAfterPatch: run.reboot_after_patch,
 		packageNames:
 			Array.isArray(run.package_names) && run.package_names.length > 0
 				? run.package_names
@@ -558,6 +559,9 @@ const Patching = () => {
 					)}
 					patchTypeByRun={Object.fromEntries(
 						approveWizardRuns.map((r) => [r.runId, r.patchType]),
+					)}
+					rebootAfterPatchByRun={Object.fromEntries(
+						approveWizardRuns.map((r) => [r.runId, r.rebootAfterPatch]),
 					)}
 					windowsScopeByRun={Object.fromEntries(
 						approveWizardRuns

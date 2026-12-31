@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -232,6 +233,13 @@ func (h *PatchingHandler) ServePatchOutput(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	patchRunID := run.ID
+	if body.Stage == stageRebootBlocked {
+		if signalsBlockedReboot(run) {
+			h.emitRebootRequired(r.Context(), host, run, "was patched but has not rebooted: "+truncateReason(body.ErrorMessage)+".")
+		}
+		JSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+		return
+	}
 
 	ended, err := h.patchRuns.UpdateOutput(r.Context(), patchRunID, host.OSType, body.Stage, body.Output, body.ErrorMessage)
 	if errors.Is(err, store.ErrHostHasActivePatchRun) {
@@ -429,7 +437,7 @@ func (h *PatchingHandler) ServePatchOutput(w http.ResponseWriter, r *http.Reques
 		"completed":          false,
 		"reboot_after_patch": run.RebootAfterPatch,
 	}
-	if body.Stage == "completed" && ended {
+	if body.Stage == "completed" {
 		latest, loadErr := h.patchRuns.GetByID(r.Context(), patchRunID)
 		if loadErr != nil {
 			h.log.Error("patching: failed to confirm completed run", "patch_run_id", patchRunID, "error", loadErr)
@@ -446,7 +454,27 @@ func notifiesRunEnd(stage string, ended bool) bool {
 	return ended && (stage == "completed" || stage == "failed")
 }
 
-const patchRestartReason = "Restart required to finish a patch run"
+const (
+	patchRestartReason        = "Restart required to finish a patch run"
+	stageRebootBlocked        = "reboot_blocked"
+	maxRebootBlockedReasonLen = 300
+)
+
+func signalsBlockedReboot(run *db.GetPatchRunByIDRow) bool {
+	return run.Status == "completed" && run.RebootAfterPatch && run.RebootRequired != nil && *run.RebootRequired
+}
+
+func truncateReason(reason string) string {
+	runes := []rune(reason)
+	if len(runes) > maxRebootBlockedReasonLen {
+		return string(runes[:maxRebootBlockedReasonLen]) + "..."
+	}
+	return reason
+}
+
+func notifiesRebootRequired(run *db.GetPatchRunByIDRow) bool {
+	return !run.RebootAfterPatch
+}
 
 func (h *PatchingHandler) recordRunRebootRequired(ctx context.Context, host *models.Host, run *db.GetPatchRunByIDRow, required bool) {
 	if err := h.patchRuns.SetRebootRequired(ctx, run.ID, required); err != nil {
@@ -458,6 +486,12 @@ func (h *PatchingHandler) recordRunRebootRequired(ctx context.Context, host *mod
 	if err := h.hosts.SetPatchRebootPending(ctx, host.ID, patchRestartReason); err != nil {
 		h.log.Error("patching: failed to set host reboot status", "host_id", host.ID, "error", err)
 	}
+	if notifiesRebootRequired(run) {
+		h.emitRebootRequired(ctx, host, run, "needs a restart to finish a patch run.")
+	}
+}
+
+func (h *PatchingHandler) emitRebootRequired(ctx context.Context, host *models.Host, run *db.GetPatchRunByIDRow, detail string) {
 	if h.notify == nil {
 		return
 	}
@@ -473,7 +507,7 @@ func (h *PatchingHandler) recordRunRebootRequired(ctx context.Context, host *mod
 		Type:          "patch_reboot_required",
 		Severity:      "warning",
 		Title:         "Reboot Required - " + hostName,
-		Message:       "Host \"" + hostName + "\" needs a restart to finish a patch run.",
+		Message:       "Host \"" + hostName + "\" " + detail,
 		ReferenceType: "host",
 		ReferenceID:   host.ID,
 		Metadata: map[string]interface{}{
@@ -744,7 +778,10 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 		RebootAfterPatch *bool  `json:"reboot_after_patch"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := decodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			JSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
+			return
+		}
 	}
 
 	host, ok := loadHost(w, r, h.hosts, valRun.HostID)
@@ -940,10 +977,11 @@ func (h *PatchingHandler) ApproveRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	JSON(w, http.StatusOK, map[string]interface{}{
-		"message":           msg,
-		"patch_run_id":      newRunID,
-		"validation_run_id": validationID,
-		"run_at":            runAt.UTC().Format(time.RFC3339),
+		"message":            msg,
+		"patch_run_id":       newRunID,
+		"validation_run_id":  validationID,
+		"run_at":             runAt.UTC().Format(time.RFC3339),
+		"reboot_after_patch": rebootAfterPatch,
 	})
 }
 
@@ -1310,12 +1348,13 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	// until someone approves them. Short-circuit here.
 	if body.PendingApproval {
 		JSON(w, http.StatusOK, map[string]interface{}{
-			"message":          "Submitted for approval",
-			"patch_run_id":     patchRunID,
-			"job_id":           jobID,
-			"run_at":           runAt.UTC().Format(time.RFC3339),
-			"queued":           false,
-			"pending_approval": true,
+			"message":            "Submitted for approval",
+			"patch_run_id":       patchRunID,
+			"job_id":             jobID,
+			"run_at":             runAt.UTC().Format(time.RFC3339),
+			"queued":             false,
+			"pending_approval":   true,
+			"reboot_after_patch": rebootAfterPatch,
 		})
 		return
 	}
@@ -1354,11 +1393,12 @@ func (h *PatchingHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 		msg = "Patch scheduled for " + runAt.UTC().Format(time.RFC3339)
 	}
 	JSON(w, http.StatusOK, map[string]interface{}{
-		"message":      msg,
-		"patch_run_id": patchRunID,
-		"job_id":       jobID,
-		"run_at":       runAt.UTC().Format(time.RFC3339),
-		"queued":       true,
+		"message":            msg,
+		"patch_run_id":       patchRunID,
+		"job_id":             jobID,
+		"run_at":             runAt.UTC().Format(time.RFC3339),
+		"queued":             true,
+		"reboot_after_patch": rebootAfterPatch,
 	})
 }
 

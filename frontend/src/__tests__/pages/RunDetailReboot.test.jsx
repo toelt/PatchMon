@@ -174,7 +174,9 @@ describe("Run Detail approve reboot override", () => {
 			reboot_after_patch_supported: false,
 		});
 		renderRunDetail();
-		fireEvent.click(await screen.findByRole("button", { name: "Approve & Patch" }));
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Approve & Patch" }),
+		);
 		await waitFor(() => expect(patchingAPI.approveRun).toHaveBeenCalled());
 		expect(patchingAPI.getPreviewRun).toHaveBeenCalledWith("host-1");
 		expect(patchingAPI.approveRun).toHaveBeenCalledWith("run-1", {
@@ -187,7 +189,9 @@ describe("Run Detail approve reboot override", () => {
 			reboot_after_patch_supported: true,
 		});
 		renderRunDetail();
-		fireEvent.click(await screen.findByRole("button", { name: "Approve & Patch" }));
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Approve & Patch" }),
+		);
 		await waitFor(() => expect(patchingAPI.approveRun).toHaveBeenCalled());
 		expect(patchingAPI.approveRun).toHaveBeenCalledWith("run-1", {});
 	});
