@@ -16,6 +16,7 @@ This guide covers PatchMon's third-party integrations (Discord, gethomepage, Ans
 - [Chapter 5: Deploying the Windows Agent with Microsoft Intune](#deploying-the-windows-agent-with-microsoft-intune)
 - [Chapter 6: Auto-Enrollment API Documentation](#auto-enrolment-api-docs)
 - [Chapter 7: Integration API Documentation](#integration-api-documentation)
+- [Chapter 8: Patching API](#patching-api)
 
 ---
 
@@ -5336,3 +5337,91 @@ If issues persist:
 2. Use the built-in [Swagger UI](#interactive-api-reference-swagger) to test endpoints interactively
 3. Search or create an issue at [github.com/PatchMon/PatchMon](https://github.com/PatchMon/PatchMon/issues)
 4. Join the PatchMon community on [Discord](https://patchmon.net/discord)
+
+---
+
+## Chapter 8: Patching API {#patching-api}
+
+These endpoints drive the Patching UI. They use a **signed-in user JWT**, not Integration API Basic Auth. Scoped `/api/v1/api/...` credentials cannot trigger patch runs.
+
+**Authentication:** `Authorization: Bearer <jwt>` (or the session cookie from the web UI).  
+**Permissions:** `can_view_hosts` for reads; `can_manage_patching` to trigger, approve, or change policies. The `patching` module must be enabled; policy writes also need `patching_policies`.
+
+Base path: `/api/v1`.
+
+### `reboot_after_patch`
+
+Optional boolean on trigger, approve, and policy create/update. Omitted is not the same as `false`.
+
+| Value | Meaning |
+|---|---|
+| omitted | Inherit the effective policy default on trigger, or the source run's saved choice on approve. A policy default of `true` applies only on eligible Ubuntu/APT hosts with agent 2.2.0 or later; other hosts save `false` and still patch. |
+| `true` | Request a reboot after a successful real patch. Rejected with `400` if the host is not Ubuntu/APT or the agent is older than 2.2.0. Dry runs never reboot; the value is saved for a later approval. |
+| `false` | Do not reboot. Overrides an enabled policy. Allowed on every host, including older agents. |
+
+Run list and detail responses include `reboot_after_patch` as the **saved choice**, not proof that a reboot completed. Preview (`GET /patching/preview-run?host_id=`) adds `reboot_after_patch_supported` and `reboot_after_patch_reason`.
+
+### Trigger a run
+
+**Endpoint:** `POST /api/v1/patching/trigger`
+
+```json
+{
+  "host_id": "550e8400-e29b-41d4-a716-446655440000",
+  "patch_type": "patch_all",
+  "reboot_after_patch": true,
+  "schedule_override": "immediate"
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `host_id` | Yes | Target host UUID |
+| `patch_type` | Yes | `patch_all` or `patch_package` |
+| `package_name` / `package_names` | For `patch_package` | One name or a list |
+| `dry_run` | No | Validation only. Mutually exclusive with `pending_approval` |
+| `pending_approval` | No | Queue for approval without executing |
+| `schedule_override` | No | `"immediate"` bypasses policy delay |
+| `reboot_after_patch` | No | See the table above |
+| `windows_scope` | Windows only | `{ "updates": true, "apps": true }` |
+
+**Example — mixed policy, skip reboot on this host:**
+
+```bash
+curl -s -X POST https://patchmon.example.com/api/v1/patching/trigger \
+  -H "Authorization: Bearer $JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"host_id":"HOST_UUID","patch_type":"patch_all","reboot_after_patch":false}'
+```
+
+### Approve a run
+
+**Endpoint:** `POST /api/v1/patching/runs/{id}/approve`
+
+```json
+{
+  "reboot_after_patch": false,
+  "schedule_override": "immediate"
+}
+```
+
+Omit `reboot_after_patch` to copy the validation or pending-approval run's saved choice (skipped to `false` if this host cannot reboot). Send `false` to patch without a reboot; send `true` only when the host is eligible.
+
+### Policies
+
+**Endpoints:** `POST /api/v1/patching/policies` and `PUT /api/v1/patching/policies/{id}`
+
+```json
+{
+  "name": "Nightly Ubuntu",
+  "patch_delay_type": "fixed_time",
+  "fixed_time_utc": "03:00",
+  "reboot_after_patch": true
+}
+```
+
+`reboot_after_patch` defaults to `false`. On update, omitting the field leaves the stored default unchanged. Enabling it is a default for assigned Ubuntu/APT hosts, not a reboot of every member of a mixed policy.
+
+### Related
+
+Day-to-day behaviour, eligibility, and rollback: [Reboot after patching (Ubuntu/APT)](patchmon-admin-guide#reboot-after-patching-ubuntuapt) in the Admin Guide.

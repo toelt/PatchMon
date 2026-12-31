@@ -2252,6 +2252,8 @@ The `patch_runs` row stores both `created_at` (when the run was inserted) and `s
 
 Both `POST /patching/trigger` and `POST /patching/runs/{id}/approve` accept a `schedule_override` field. The only currently-supported value is `"immediate"`, which forces `delayMs=0` regardless of the effective policy. This is what the **Run immediately** checkbox in the Patch Wizard Timing step sets.
 
+The same two endpoints (and policy create/update) accept `reboot_after_patch`. Request and response fields are documented under [Patching API](patchmon-api-integrations-guide#patching-api).
+
 The snapshot on the run is still taken from the effective policy. The override only changes the actual firing time, not the policy metadata. Run Detail will show the real policy (e.g. "Nightly 03:00 UTC") but the run's `scheduled_at` will be absent and its status will jump straight to `queued`.
 
 #### Deleting a scheduled run
