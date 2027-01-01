@@ -1,4 +1,4 @@
-# PatchMon - maintenance window fork
+# PatchMon - reboot after patching fork
 
 A fork of [PatchMon](https://github.com/PatchMon/PatchMon), a Linux patch and server management platform by the PatchMon team.
 
