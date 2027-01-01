@@ -15,6 +15,7 @@ server-source-code/server
 
 # Local development notes
 PLAN.md 
+TODO.md
 
 # Output of the go coverage tool
 *.out
