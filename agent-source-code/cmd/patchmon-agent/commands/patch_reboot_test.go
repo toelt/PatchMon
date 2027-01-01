@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"patchmon-agent/internal/client"
-	"patchmon-agent/internal/system"
 
 	"github.com/sirupsen/logrus"
 )
@@ -23,23 +22,23 @@ func stubReboot(t *testing.T) {
 	reportRebootBlocked = func(string, string) {}
 	logger = logrus.New()
 	logger.SetOutput(io.Discard)
-	acquirePackageLock = func(context.Context) (func(), error) { return func() {}, nil }
+	acquirePackageLock = func(context.Context, string) (func(), error) { return func() {}, nil }
 	t.Cleanup(func() {
 		logger, acquirePackageLock, reportRebootBlocked = previousLogger, previousLock, previousReport
 		packageLockNotice, rebootRetryInterval = previousNotice, previousRetry
 	})
 }
 
-func requestReboot(runID string, runner system.RebootCommandRunner) error {
+func requestReboot(runID string, runner rebootCommandRunner) error {
 	ack := client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}
-	return maybeRebootAfterPatch(context.Background(), runID, false, false, nil, true, ack, nil, runner)
+	return maybeRebootAfterPatch(context.Background(), runID, "apt", false, false, nil, true, ack, nil, runner)
 }
 
 func recordBlockedReports(reports *[]string) {
 	reportRebootBlocked = func(runID, reason string) { *reports = append(*reports, runID+": "+reason) }
 }
 
-func countingRunner(calls *int, err error) system.RebootCommandRunner {
+func countingRunner(calls *int, err error) rebootCommandRunner {
 	return func(context.Context, string, ...string) error {
 		*calls++
 		return err
@@ -159,7 +158,7 @@ func TestRebootHoldsPackageLockUntilRebootFails(t *testing.T) {
 	held := false
 	var reports []string
 	recordBlockedReports(&reports)
-	acquirePackageLock = func(context.Context) (func(), error) {
+	acquirePackageLock = func(context.Context, string) (func(), error) {
 		held = true
 		return func() { held = false }, nil
 	}
@@ -183,7 +182,7 @@ func TestRebootWaitsUntilPackageManagerIsDone(t *testing.T) {
 	var reports []string
 	recordBlockedReports(&reports)
 	attempts := 0
-	acquirePackageLock = func(ctx context.Context) (func(), error) {
+	acquirePackageLock = func(ctx context.Context, _ string) (func(), error) {
 		attempts++
 		if attempts == 1 {
 			<-ctx.Done()
@@ -226,26 +225,36 @@ func TestRebootCommandIsRetried(t *testing.T) {
 	}
 }
 
-func TestUbuntuRebootPreflightError(t *testing.T) {
-	tests := []struct {
-		name           string
-		osType         string
-		packageManager string
-		wantError      bool
-	}{
-		{name: "Ubuntu APT", osType: "Ubuntu", packageManager: "apt"},
-		{name: "Ubuntu version and APT case", osType: "Ubuntu 24.04", packageManager: "APT"},
-		{name: "Debian", osType: "Debian GNU/Linux", packageManager: "apt", wantError: true},
-		{name: "Ubuntu derivative", osType: "Pop!_OS", packageManager: "apt", wantError: true},
-		{name: "non APT", osType: "ubuntu", packageManager: "dnf", wantError: true},
+func TestSupportsRebootAfterPatch(t *testing.T) {
+	for _, packageManager := range []string{"apt", "dnf", "yum", "zypper", "apk", "pacman"} {
+		if !supportsRebootAfterPatch(packageManager) {
+			t.Errorf("%s is not supported", packageManager)
+		}
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ubuntuRebootPreflightError(tc.osType, tc.packageManager)
-			if (err != nil) != tc.wantError {
-				t.Fatalf("error = %v, wantError %t", err, tc.wantError)
-			}
-		})
+	for _, packageManager := range []string{"", "pkg", "windows", "unknown"} {
+		if supportsRebootAfterPatch(packageManager) {
+			t.Errorf("%q is supported", packageManager)
+		}
+		if err := rebootRuntimePreflight(packageManager)(); err == nil {
+			t.Errorf("%q passed the preflight", packageManager)
+		}
+	}
+}
+
+func TestRebootLocksTheHostsPackageManager(t *testing.T) {
+	stubReboot(t)
+	var got string
+	acquirePackageLock = func(_ context.Context, packageManager string) (func(), error) {
+		got = packageManager
+		return func() {}, nil
+	}
+	calls := 0
+	ack := client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}
+	if err := maybeRebootAfterPatch(context.Background(), "run-a", "zypper", false, false, nil, true, ack, nil, countingRunner(&calls, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got != "zypper" || calls != 1 {
+		t.Fatalf("locked %q and rebooted %d times, want zypper and 1", got, calls)
 	}
 }
 
@@ -278,7 +287,7 @@ func TestMaybeRebootAfterPatchGuards(t *testing.T) {
 				calls++
 				return nil
 			}
-			err := maybeRebootAfterPatch(context.Background(), "run-"+tc.name, tc.dryRun, tc.stopped, tc.stepErr, tc.requested, tc.ack, nil, runner)
+			err := maybeRebootAfterPatch(context.Background(), "run-"+tc.name, "apt", tc.dryRun, tc.stopped, tc.stepErr, tc.requested, tc.ack, nil, runner)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("error = %v, want %v", err, tc.wantErr)
@@ -302,7 +311,7 @@ func TestMaybeRebootAfterPatchHonorsLateStop(t *testing.T) {
 		calls++
 		return nil
 	}
-	err := maybeRebootAfterPatch(context.Background(), runID, false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, nil, runner)
+	err := maybeRebootAfterPatch(context.Background(), runID, "apt", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, nil, runner)
 	if !errors.Is(err, errPatchRunStopped) {
 		t.Fatalf("error = %v, want errPatchRunStopped", err)
 	}
@@ -319,7 +328,7 @@ func TestMaybeRebootAfterPatchPreservesSuccessWhenRebootFails(t *testing.T) {
 		calls++
 		return rebootErr
 	}
-	err := maybeRebootAfterPatch(context.Background(), "reboot-failure-run", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, nil, runner)
+	err := maybeRebootAfterPatch(context.Background(), "reboot-failure-run", "apt", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, nil, runner)
 	if err != nil {
 		t.Fatalf("reboot failure changed patch outcome: %v", err)
 	}
@@ -336,7 +345,7 @@ func TestMaybeRebootAfterPatchPreservesSuccessWhenPreflightFails(t *testing.T) {
 		return nil
 	}
 	preflight := func() error { return errors.New("systemctl not found") }
-	err := maybeRebootAfterPatch(context.Background(), "preflight-failure-run", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, preflight, runner)
+	err := maybeRebootAfterPatch(context.Background(), "preflight-failure-run", "apt", false, false, nil, true, client.PatchCompletionAck{Completed: true, RebootAfterPatch: true}, preflight, runner)
 	if err != nil {
 		t.Fatalf("preflight failure changed patch outcome: %v", err)
 	}

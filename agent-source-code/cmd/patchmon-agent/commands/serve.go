@@ -2974,7 +2974,7 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, 
 			stage = "dry_run_completed"
 		}
 		var sendErr error
-		if !dryRun && pkgManager == "apt" {
+		if !dryRun && supportsRebootAfterPatch(pkgManager) {
 			rebootRequired, _ := system.New(logger).CheckRebootRequired()
 			completionAck, sendErr = httpClient.SendPatchCompleted(finalCtx, patchRunID, fullOutput.String(), &rebootRequired)
 		} else {
@@ -3004,7 +3004,7 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, 
 		}
 	}
 
-	return maybeRebootAfterPatch(context.Background(), patchRunID, dryRun, wasStopped, stepErr, rebootRequested, completionAck, ubuntuRebootRuntimePreflight(pkgManager), nil)
+	return maybeRebootAfterPatch(context.Background(), patchRunID, pkgManager, dryRun, wasStopped, stepErr, rebootRequested, completionAck, rebootRuntimePreflight(pkgManager), nil)
 }
 
 // The final stage gets its own deadline, started after the run: a run lasts far longer.

@@ -33,12 +33,12 @@ func TestPreviewRunIncludesRebootDefaultAndEligibility(t *testing.T) {
 		t.Fatalf("supported preview reason = %q, want empty", body["reboot_after_patch_reason"])
 	}
 
-	f.setHostMetadata(t, "debian", rebootEligibilityStringPtr("apt"), rebootEligibilityStringPtr(MinRebootAfterPatchAgentVersion))
+	f.setHostMetadata(t, "FreeBSD", rebootEligibilityStringPtr("pkg"), rebootEligibilityStringPtr(MinRebootAfterPatchAgentVersion))
 	body = preview()
 	if body["reboot_after_patch"] != true || body["reboot_after_patch_supported"] != false {
 		t.Fatalf("unsupported preview reboot fields = %v/%v, want true/false", body["reboot_after_patch"], body["reboot_after_patch_supported"])
 	}
-	if !strings.Contains(body["reboot_after_patch_reason"].(string), "Ubuntu hosts using APT") {
+	if !strings.Contains(body["reboot_after_patch_reason"].(string), msgRebootAfterPatchUnsupportedOS) {
 		t.Fatalf("unsupported preview reason = %q", body["reboot_after_patch_reason"])
 	}
 }

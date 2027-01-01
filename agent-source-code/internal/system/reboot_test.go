@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -492,5 +493,47 @@ func TestZyppRebootFlag(t *testing.T) {
 	needs, reason := d.CheckRebootRequired()
 	if !needs || !strings.Contains(reason, flag) {
 		t.Errorf("got %v %q, want the zypp flag reported", needs, reason)
+	}
+}
+
+func TestNeedsRestartingCommand(t *testing.T) {
+	for _, tc := range []struct {
+		installed string
+		want      []string
+	}{
+		{"needs-restarting dnf", []string{"needs-restarting", "-r"}},
+		{"dnf", []string{"dnf", "--disablerepo=*", "needs-restarting", "-r"}},
+		{"", nil},
+	} {
+		lookPath := func(name string) (string, error) {
+			for _, installed := range strings.Fields(tc.installed) {
+				if installed == name {
+					return "/usr/bin/" + name, nil
+				}
+			}
+			return "", os.ErrNotExist
+		}
+		if got := needsRestartingCommand(lookPath); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("installed %q: command = %q, want %q", tc.installed, got, tc.want)
+		}
+	}
+}
+
+func TestNeedsRestartingWantsReboot(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		exitCode int
+		output   string
+		want     bool
+	}{
+		{"dnf", 1, "  * glibc\n\nReboot is required to fully utilize these updates.\n", true},
+		{"yum-utils", 1, "Reboot is required to ensure that your system benefits\n", true},
+		{"no reboot", 0, "Reboot should not be necessary.\n", false},
+		{"missing plugin", 1, "No such command: needs-restarting\n", false},
+		{"other failure", 2, "Reboot is required\n", false},
+	} {
+		if got := needsRestartingWantsReboot(tc.exitCode, tc.output); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

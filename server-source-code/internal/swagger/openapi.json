@@ -1824,7 +1824,7 @@
 			"post": {
 				"tags": ["Patching (web UI)"],
 				"summary": "Trigger a patch run",
-				"description": "Creates a patch run for one host. reboot_after_patch is optional: omit to inherit the policy default (true only on eligible Ubuntu/APT hosts with agent 2.2.0+), true to request a reboot after a successful real patch (400 if the host cannot honour it), false to opt out. Dry runs never reboot. Requires can_manage_patching.",
+				"description": "Creates a patch run for one host. reboot_after_patch is optional: omit to inherit the policy default (true only on eligible Linux hosts: Ubuntu with agent 2.2.0+, other distributions with agent 2.3.0+), true to request a reboot after a successful real patch (400 if the host cannot honour it), false to opt out. Dry runs never reboot. Requires can_manage_patching.",
 				"security": [{ "bearerAuth": [] }],
 				"requestBody": {
 					"required": true,
@@ -1852,7 +1852,7 @@
 									},
 									"reboot_after_patch": {
 										"type": "boolean",
-										"description": "Omitted inherits the policy default for eligible Ubuntu/APT hosts. Explicit true is rejected on unsupported hosts for real runs. Explicit false opts out."
+										"description": "Omitted inherits the policy default for eligible Linux hosts. Explicit true is rejected on unsupported hosts for real runs. Explicit false opts out."
 									}
 								}
 							},
@@ -1881,7 +1881,7 @@
 						"content": {
 							"application/json": {
 								"example": {
-									"error": "Reboot after patching is only supported on Ubuntu hosts using APT"
+									"error": "Reboot after patching is not supported on this operating system"
 								}
 							}
 						}
@@ -1985,7 +1985,7 @@
 			"post": {
 				"tags": ["Patching (web UI)"],
 				"summary": "Create a patch policy",
-				"description": "reboot_after_patch defaults to false. When true, it is a default for assigned Ubuntu/APT hosts only; mixed-policy members inherit false unless a run sends explicit true.",
+				"description": "reboot_after_patch defaults to false. When true, it is a default for assigned Linux hosts that can reboot after patching; other members inherit false unless a run sends explicit true.",
 				"security": [{ "bearerAuth": [] }],
 				"requestBody": {
 					"required": true,

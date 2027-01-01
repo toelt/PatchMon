@@ -2,6 +2,8 @@
 package system
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"patchmon-agent/internal/logutil"
 	"patchmon-agent/internal/winexec"
@@ -17,6 +20,8 @@ import (
 
 // libzypp touches this after installing a kernel or a package flagged as needing a reboot.
 var zyppRebootFlag = "/run/reboot-needed"
+
+const needsRestartingTimeout = time.Minute
 
 // CheckRebootRequired checks if the system requires a reboot
 // Returns (needsReboot bool, reason string)
@@ -129,22 +134,40 @@ if ($reasons.Count -gt 0) {
 
 // checkNeedsRestarting checks using needs-restarting command (RHEL/Fedora)
 func (d *Detector) checkNeedsRestarting() (bool, string) {
-	// Check if needs-restarting command exists
-	if _, err := exec.LookPath("needs-restarting"); err != nil {
+	command := needsRestartingCommand(exec.LookPath)
+	if command == nil {
 		d.logger.Debug("needs-restarting command not found, skipping check")
 		return false, ""
 	}
 
-	cmd := exec.Command("needs-restarting", "-r")
-	if err := cmd.Run(); err != nil {
-		// Exit code != 0 means reboot is needed
-		if _, ok := err.(*exec.ExitError); ok {
-			return true, "needs-restarting indicates reboot needed"
-		}
-		d.logger.WithError(err).Debug("needs-restarting command failed")
+	ctx, cancel := context.WithTimeout(context.Background(), needsRestartingTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	output, err := cmd.Output()
+	if err == nil {
+		return false, ""
 	}
-
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && needsRestartingWantsReboot(exitErr.ExitCode(), string(output)) {
+		return true, "needs-restarting indicates reboot needed"
+	}
+	d.logger.WithError(err).Debug("needs-restarting command failed")
 	return false, ""
+}
+
+func needsRestartingCommand(lookPath func(string) (string, error)) []string {
+	if _, err := lookPath("needs-restarting"); err == nil {
+		return []string{"needs-restarting", "-r"}
+	}
+	if _, err := lookPath("dnf"); err == nil {
+		return []string{"dnf", "--disablerepo=*", "needs-restarting", "-r"}
+	}
+	return nil
+}
+
+func needsRestartingWantsReboot(exitCode int, output string) bool {
+	return exitCode == 1 && strings.Contains(output, "Reboot is required")
 }
 
 // getRunningKernel gets the currently running kernel version

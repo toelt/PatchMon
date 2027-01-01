@@ -371,10 +371,10 @@ func TestTriggerAndApproveReturnResolvedRebootAfterPatch(t *testing.T) {
 		t.Error("approval did not return the override")
 	}
 
-	apt, version := "apt", MinRebootAfterPatchAgentVersion
-	debian := newPatchRunRebootFixture(t, true)
-	debian.setHostMetadata(t, "debian", &apt, &version)
-	if resolved(t, debian.triggerRequest(t, nil)) {
+	pkg, version := "pkg", MinRebootAfterPatchAllLinuxAgentVersion
+	freebsd := newPatchRunRebootFixture(t, true)
+	freebsd.setHostMetadata(t, "FreeBSD", &pkg, &version)
+	if resolved(t, freebsd.triggerRequest(t, nil)) {
 		t.Error("an ineligible host must return false for an inherited default")
 	}
 }

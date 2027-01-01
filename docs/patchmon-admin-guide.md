@@ -1925,13 +1925,36 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 
 ---
 
-### Reboot after patching (Ubuntu/APT) {#reboot-after-patching-ubuntuapt}
+### Reboot after patching (Linux) {#reboot-after-patching-ubuntuapt}
 
-**Reboot after patching** is an opt-in action for **Ubuntu hosts using APT** and **agent 2.2.0 or later**. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests `systemctl reboot` after every successful real patch run, including a run that installed no updates.
+**Reboot after patching** is an opt-in action for Linux hosts. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests a reboot after every successful real patch run, including a run that installed no updates.
 
-Other operating systems, Ubuntu derivatives, and other package managers are not supported by this first implementation. The host must report Ubuntu/APT metadata, have a compatible agent, and provide a working `systemctl`. If those checks fail at reboot time, or containers, read-only systems, and restricted environments reject the reboot command, the patch remains `completed`. The agent logs `Patch run completed but reboot preflight failed` or `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
+| Hosts | Package manager | Agent version |
+|---|---|---|
+| Ubuntu | `apt` | 2.2.0 or later |
+| Debian, Univention Corporate Server, Ubuntu derivatives and other `apt` systems | `apt` | 2.3.0 or later |
+| RHEL, Rocky, AlmaLinux, Fedora, CentOS and other RPM systems | `dnf`, `yum` | 2.3.0 or later |
+| openSUSE, SLES | `zypper` | 2.3.0 or later |
+| Alpine | `apk` | 2.3.0 or later |
+| Arch, Manjaro | `pacman` | 2.3.0 or later |
 
-Before rebooting, the agent takes the dpkg frontend lock, so it does not restart the host while unattended-upgrades or a manual `apt` is installing packages. It waits until the lock is free, without a time limit, and then reboots. A reboot command that fails is tried three times.
+FreeBSD and Windows are not supported. With `yum` on RHEL 7 and CentOS 7, waiting for the package manager was tested in a container, but a full reboot of a host was not.
+
+> **Upgrading to 2.3.0:** a policy with **Reboot after patching** enabled used to skip the reboot on hosts other than Ubuntu. Those hosts **do reboot** after a successful patch run once their agent is 2.3.0 or later. Check the hosts assigned to such policies before you upgrade.
+
+The agent runs `systemctl reboot` on hosts with systemd and `reboot` on hosts with OpenRC. If neither init system is running, or if containers, read-only systems, and restricted environments reject the reboot command, the patch remains `completed`. The agent logs `Patch run completed but reboot preflight failed` or `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
+
+Before rebooting, the agent waits until no other package manager is installing packages, for example unattended updates or a manual `apt` or `dnf`. It waits without a time limit, and then reboots. A reboot command that fails is tried three times.
+
+| Package manager | What the agent waits for |
+|---|---|
+| `apt` | The dpkg frontend lock |
+| `dnf`, `yum` | The RPM transaction lock. Downloads do not hold it, so a reboot can interrupt a download, but not an installation. |
+| `zypper` | The zypp lock and the RPM transaction lock |
+| `apk` | The apk database lock |
+| `pacman` | The pacman lock file `db.lck` to disappear |
+
+Except with `pacman`, the agent then holds the lock until the host goes down. A package manager started in that moment waits or stops with a lock error and changes nothing. The `pacman` lock file would outlive the reboot and block later updates, so the agent does not create one: a `pacman` started in the last moment before the reboot can be interrupted. If a crashed `pacman` left `db.lck` behind, the reboot waits until the file is removed.
 
 If another patch run started on the host in the meantime, the reboot waits for that run to finish. It is cancelled when that run fails or is stopped, because packages may be half-configured. Once the agent has decided to reboot, it refuses new patch runs until the host is back.
 
@@ -1949,7 +1972,7 @@ If the host needs a restart and the reboot is still waiting for the package mana
 | Operation | Behaviour |
 |---|---|
 | Fresh trigger with explicit true/false | The explicit value wins over the policy. |
-| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. A policy default of true applies only on eligible Ubuntu/APT hosts; other hosts save false. No policy means false. |
+| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. A policy default of true applies only on eligible Linux hosts; other hosts save false. No policy means false. |
 | Validation or pending-approval creation | The resolved choice is saved for a possible later execution, but the dry run itself never reboots. |
 | Approval with explicit true/false | The approval override wins. |
 | Approval with the field omitted | The source validation/pending run's saved choice is copied when the host can reboot; otherwise the execution saves false. The current policy is not consulted for this field. |
@@ -1958,7 +1981,7 @@ If the host needs a restart and the reboot is still waiting for the package mana
 
 A reusable validation run submitted for a second approval keeps its saved choice. The wizard blocks an explicit override that differs from the saved choice in that path rather than silently ignoring it; choose **Approve now** to apply an override.
 
-Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. An explicit reboot request on an unsupported host or old agent is rejected before package changes. A policy default or copied saved choice of true is applied only on eligible Ubuntu/APT hosts; mixed-policy members inherit false and still patch. Dry runs never reboot. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
+Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. An explicit reboot request on an unsupported host or old agent is rejected before package changes. A policy default or copied saved choice of true is applied only on eligible Linux hosts; other members inherit false and still patch. Dry runs never reboot. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
 
 #### Run Detail is not proof of a reboot
 

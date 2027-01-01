@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
+	"slices"
 	"time"
 
 	"patchmon-agent/internal/client"
 	"patchmon-agent/internal/logutil"
-	"patchmon-agent/internal/system"
 )
 
 const (
@@ -22,32 +20,22 @@ const (
 var (
 	packageLockNotice   = 5 * time.Minute
 	rebootRetryInterval = time.Minute
-	acquirePackageLock  = acquireDpkgLock
+	acquirePackageLock  = acquireHostPackageLock
 	reportRebootBlocked = sendRebootBlocked
 )
 
-func ubuntuRebootPreflightError(osType, packageManager string) error {
-	normalizedOS := strings.ToLower(strings.TrimSpace(osType))
-	isUbuntu := normalizedOS == "ubuntu" || strings.HasPrefix(normalizedOS, "ubuntu ")
-	if !isUbuntu || !strings.EqualFold(strings.TrimSpace(packageManager), "apt") {
-		return fmt.Errorf("reboot after patching is only supported on Ubuntu hosts using APT")
-	}
-	return nil
+var rebootPackageManagers = []string{"apt", "dnf", "yum", "zypper", "apk", "pacman"}
+
+func supportsRebootAfterPatch(packageManager string) bool {
+	return slices.Contains(rebootPackageManagers, packageManager)
 }
 
-func ubuntuRebootRuntimePreflight(packageManager string) func() error {
+func rebootRuntimePreflight(packageManager string) func() error {
 	return func() error {
-		osType, _, err := system.New(logger).DetectOS()
-		if err != nil {
-			return err
+		if !supportsRebootAfterPatch(packageManager) {
+			return fmt.Errorf("reboot after patching is not supported with package manager %q", packageManager)
 		}
-		if err := ubuntuRebootPreflightError(osType, packageManager); err != nil {
-			return err
-		}
-		if _, err := exec.LookPath("systemctl"); err != nil {
-			return fmt.Errorf("systemctl not found: %w", err)
-		}
-		return nil
+		return checkRebootCommand()
 	}
 }
 
@@ -57,13 +45,14 @@ func ubuntuRebootRuntimePreflight(packageManager string) func() error {
 func maybeRebootAfterPatch(
 	ctx context.Context,
 	patchRunID string,
+	packageManager string,
 	dryRun bool,
 	wasStopped bool,
 	stepErr error,
 	rebootAfterPatch bool,
 	ack client.PatchCompletionAck,
 	preflight func() error,
-	runner system.RebootCommandRunner,
+	runner rebootCommandRunner,
 ) error {
 	if wasStopped {
 		return errPatchRunStopped
@@ -82,7 +71,7 @@ func maybeRebootAfterPatch(
 		log.WithField("completed", ack.Completed).WithField("reboot_after_patch", ack.RebootAfterPatch).Warn("Reboot after patching skipped: the server did not confirm it")
 		return nil
 	}
-	reboot := func() bool { return rebootAfterPatchRun(ctx, patchRunID, preflight, runner) }
+	reboot := func() bool { return rebootAfterPatchRun(ctx, patchRunID, packageManager, preflight, runner) }
 	switch err := claimReboot(patchRunID, reboot); {
 	case errors.Is(err, errRebootDeferred):
 		log.WithError(err).Info("Reboot after patching deferred until the host is idle")
@@ -98,7 +87,7 @@ func maybeRebootAfterPatch(
 	return nil
 }
 
-func rebootAfterPatchRun(ctx context.Context, patchRunID string, preflight func() error, runner system.RebootCommandRunner) bool {
+func rebootAfterPatchRun(ctx context.Context, patchRunID, packageManager string, preflight func() error, runner rebootCommandRunner) bool {
 	log := logger.WithField("patch_run_id", logutil.Sanitize(patchRunID))
 	if preflight != nil {
 		if err := preflight(); err != nil {
@@ -107,7 +96,7 @@ func rebootAfterPatchRun(ctx context.Context, patchRunID string, preflight func(
 			return false
 		}
 	}
-	releaseLock, err := waitForPackageLock(ctx, patchRunID)
+	releaseLock, err := waitForPackageLock(ctx, patchRunID, packageManager)
 	if err != nil {
 		log.WithError(err).Error("Patch run completed but the package manager lock could not be taken")
 		reportRebootBlocked(patchRunID, "the package manager lock could not be taken: "+err.Error())
@@ -115,7 +104,7 @@ func rebootAfterPatchRun(ctx context.Context, patchRunID string, preflight func(
 	}
 	for attempt := 1; ; attempt++ {
 		rebootCtx, cancel := context.WithTimeout(ctx, rebootCommandTimeout)
-		err := system.RebootUbuntu(rebootCtx, runner)
+		err := rebootHost(rebootCtx, runner)
 		cancel()
 		if err == nil {
 			log.Info("Reboot requested after patch run")
@@ -131,16 +120,16 @@ func rebootAfterPatchRun(ctx context.Context, patchRunID string, preflight func(
 	}
 }
 
-func waitForPackageLock(ctx context.Context, patchRunID string) (release func(), err error) {
+func waitForPackageLock(ctx context.Context, patchRunID, packageManager string) (release func(), err error) {
 	noticeCtx, cancel := context.WithTimeout(ctx, packageLockNotice)
-	release, err = acquirePackageLock(noticeCtx)
+	release, err = acquirePackageLock(noticeCtx, packageManager)
 	cancel()
 	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
 		return release, err
 	}
 	logger.WithError(err).WithField("patch_run_id", logutil.Sanitize(patchRunID)).Warn("Reboot after patching is waiting for the package manager to finish")
 	reportRebootBlocked(patchRunID, "another package manager process is running, the host reboots as soon as it finishes")
-	return acquirePackageLock(ctx)
+	return acquirePackageLock(ctx, packageManager)
 }
 
 func sendRebootBlocked(patchRunID, reason string) {

@@ -5355,8 +5355,8 @@ Optional boolean on trigger, approve, and policy create/update. Omitted is not t
 
 | Value | Meaning |
 |---|---|
-| omitted | Inherit the effective policy default on trigger, or the source run's saved choice on approve. A policy default of `true` applies only on eligible Ubuntu/APT hosts with agent 2.2.0 or later; other hosts save `false` and still patch. |
-| `true` | Request a reboot after a successful real patch. Rejected with `400` if the host is not Ubuntu/APT or the agent is older than 2.2.0. Dry runs never reboot; the value is saved for a later approval. |
+| omitted | Inherit the effective policy default on trigger, or the source run's saved choice on approve. A policy default of `true` applies only on Linux hosts with a new enough agent (Ubuntu: 2.2.0, other distributions: 2.3.0); other hosts save `false` and still patch. |
+| `true` | Request a reboot after a successful real patch. Rejected with `400` on FreeBSD and Windows, and when the agent is older than 2.2.0 (Ubuntu) or 2.3.0 (other Linux distributions). Dry runs never reboot; the value is saved for a later approval. |
 | `false` | Do not reboot. Overrides an enabled policy. Allowed on every host, including older agents. |
 
 Trigger, approve, run list and run detail responses include `reboot_after_patch` as the **saved choice**, not proof that a reboot completed. Preview (`GET /patching/preview-run?host_id=`) adds `reboot_after_patch_supported` and `reboot_after_patch_reason`.
@@ -5420,8 +5420,8 @@ Omit `reboot_after_patch` to copy the validation or pending-approval run's saved
 }
 ```
 
-`reboot_after_patch` defaults to `false`. On update, omitting the field leaves the stored default unchanged. Enabling it is a default for assigned Ubuntu/APT hosts, not a reboot of every member of a mixed policy.
+`reboot_after_patch` defaults to `false`. On update, omitting the field leaves the stored default unchanged. Enabling it is a default for assigned Linux hosts that can reboot after patching, not a reboot of every member of a mixed policy.
 
 ### Related
 
-Day-to-day behaviour, eligibility, and rollback: [Reboot after patching (Ubuntu/APT)](patchmon-admin-guide#reboot-after-patching-ubuntuapt) in the Admin Guide.
+Day-to-day behaviour, eligibility, and rollback: [Reboot after patching (Linux)](patchmon-admin-guide#reboot-after-patching-ubuntuapt) in the Admin Guide.

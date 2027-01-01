@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/PatchMon/PatchMon/server-source-code/internal/models"
@@ -11,8 +12,14 @@ import (
 // reboot_after_patch dispatch field and can safely execute the request.
 const MinRebootAfterPatchAgentVersion = "2.2.0"
 
+const MinRebootAfterPatchAllLinuxAgentVersion = "2.3.0"
+
 // Allow pre-release builds of the minimum version, matching the other agent gates.
-const minRebootAfterPatchAgentFloor = MinRebootAfterPatchAgentVersion + "-0"
+const preReleaseFloorSuffix = "-0"
+
+const msgRebootAfterPatchUnsupportedOS = "Reboot after patching is not supported on this operating system"
+
+var rebootAfterPatchPackageManagers = []string{"apt", "dnf", "yum", "zypper", "apk", "pacman"}
 
 // hostSupportsRebootAfterPatch reports whether a real run may request a reboot.
 func hostSupportsRebootAfterPatch(host *models.Host) bool {
@@ -26,24 +33,32 @@ func rebootAfterPatchEligibilityError(host *models.Host, requested, dryRun bool)
 	if !requested || dryRun {
 		return nil
 	}
-	if !isUbuntuAPTHost(host) {
-		return badRunRequest("Reboot after patching is only supported on Ubuntu hosts using APT")
+	packageManager := hostPackageManager(host)
+	if !slices.Contains(rebootAfterPatchPackageManagers, packageManager) {
+		return badRunRequest(msgRebootAfterPatchUnsupportedOS)
+	}
+	minVersion := MinRebootAfterPatchAllLinuxAgentVersion
+	if packageManager == "apt" && isUbuntu(host.OSType) {
+		minVersion = MinRebootAfterPatchAgentVersion
 	}
 	version := ""
 	if host.AgentVersion != nil {
 		version = *host.AgentVersion
 	}
-	if version == "" || util.CompareVersions(version, minRebootAfterPatchAgentFloor) < 0 {
-		return badRunRequest("Update the PatchMon agent on this host to v" + MinRebootAfterPatchAgentVersion + " or later to reboot after patching")
+	if version == "" || util.CompareVersions(version, minVersion+preReleaseFloorSuffix) < 0 {
+		return badRunRequest("Update the PatchMon agent on this host to v" + minVersion + " or later to reboot after patching")
 	}
 	return nil
 }
 
-func isUbuntuAPTHost(host *models.Host) bool {
+func hostPackageManager(host *models.Host) string {
 	if host == nil || host.PackageManager == nil {
-		return false
+		return ""
 	}
-	osType := strings.ToLower(strings.TrimSpace(host.OSType))
-	isUbuntu := osType == "ubuntu" || strings.HasPrefix(osType, "ubuntu ")
-	return isUbuntu && strings.EqualFold(strings.TrimSpace(*host.PackageManager), "apt")
+	return strings.ToLower(strings.TrimSpace(*host.PackageManager))
+}
+
+func isUbuntu(osType string) bool {
+	osType = strings.ToLower(strings.TrimSpace(osType))
+	return osType == "ubuntu" || strings.HasPrefix(osType, "ubuntu ")
 }
