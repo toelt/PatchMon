@@ -81,7 +81,7 @@ not been tested on a real host yet, and neither has the reboot button.
 ## Building
 
 ```bash
-./docker/build.sh --version 2.4.1 --tag 2.4.1
+./docker/build.sh --version 2.4.2 --tag 2.4.2
 ```
 
 The build needs Docker, Go, Node.js, npm and make. The Dockerfile base image comes from `dhi.io`, which needs a Docker Hub account.

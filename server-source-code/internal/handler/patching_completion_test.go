@@ -165,6 +165,7 @@ func TestRebootRequiredSignal(t *testing.T) {
 		stage         string
 		reboot        bool
 		required      bool
+		hostNeeds     bool
 		wantOnEnd     int
 		wantOnBlocked int
 	}{
@@ -173,6 +174,9 @@ func TestRebootRequiredSignal(t *testing.T) {
 		{name: "Ubuntu, reboot off, not needed", osType: "ubuntu"},
 		{name: "Ubuntu, reboot on, needed", osType: "ubuntu", reboot: true, required: true, wantOnBlocked: 1},
 		{name: "Ubuntu, reboot on, not needed", osType: "ubuntu", reboot: true},
+		{name: "Ubuntu, reboot on, needed by the host only", osType: "ubuntu", reboot: true, hostNeeds: true, wantOnBlocked: 1},
+		{name: "Ubuntu, reboot off, needed by the host only", osType: "ubuntu", hostNeeds: true},
+		{name: "Windows, reboot on, needed by the host only", osType: "windows", reboot: true, hostNeeds: true, wantOnBlocked: 1},
 		{name: "Windows, reboot on, needed", osType: "windows", reboot: true, required: true, wantOnBlocked: 1},
 		{name: "Windows, reboot on, needed, run failed", osType: "windows", stage: "failed", reboot: true, required: true, wantOnEnd: 1, wantOnBlocked: 1},
 		{name: "Windows, reboot on, not needed, run failed", osType: "windows", stage: "failed", reboot: true},
@@ -186,6 +190,9 @@ func TestRebootRequiredSignal(t *testing.T) {
 				stage = "completed"
 			}
 			f.setHostMetadata(t, tc.osType, &apt, &version)
+			if _, err := f.d.Exec(context.Background(), "UPDATE hosts SET needs_reboot = $1 WHERE id = $2", tc.hostNeeds, f.hostID); err != nil {
+				t.Fatal(err)
+			}
 			queued := f.captureRebootRequired(t)
 			runID := f.trigger(t, map[string]interface{}{"reboot_after_patch": tc.reboot})
 			f.postAgentStage(t, runID, map[string]interface{}{"stage": stage, "output": "done", "reboot_required": tc.required})

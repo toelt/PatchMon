@@ -237,7 +237,7 @@ func (h *PatchingHandler) ServePatchOutput(w http.ResponseWriter, r *http.Reques
 	}
 	patchRunID := run.ID
 	if body.Stage == stageRebootBlocked {
-		if signalsBlockedReboot(run) {
+		if signalsBlockedReboot(host, run) {
 			h.emitRebootRequired(r.Context(), host, run, "was patched but has not rebooted: "+truncateReason(body.ErrorMessage)+".")
 		}
 		JSON(w, http.StatusOK, map[string]interface{}{"ok": true})
@@ -463,8 +463,10 @@ const (
 	maxRebootBlockedReasonLen = 300
 )
 
-func signalsBlockedReboot(run *db.GetPatchRunByIDRow) bool {
-	return run.Status == "completed" && run.RebootAfterPatch && run.RebootRequired != nil && *run.RebootRequired
+func signalsBlockedReboot(host *models.Host, run *db.GetPatchRunByIDRow) bool {
+	runNeedsReboot := run.RebootRequired != nil && *run.RebootRequired
+	hostNeedsReboot := host.NeedsReboot != nil && *host.NeedsReboot
+	return run.Status == "completed" && run.RebootAfterPatch && (runNeedsReboot || hostNeedsReboot)
 }
 
 func truncateReason(reason string) string {
