@@ -59,9 +59,15 @@ A patch run followed by a real reboot, on virtual machines:
 | openSUSE Leap 16.0 | `zypper` |
 | Alpine 3.25 | `apk` |
 | Arch Linux | `pacman` |
+| Windows Server 2025 | Windows Update, `winget` |
 
-`yum` (RHEL 7, CentOS 7) has only been tested in a container, without a reboot. Reboot after patching on Windows has
-not been tested on a real host yet, and neither has the reboot button.
+The reboot button has rebooted hosts on all of these systems. It was refused as intended while the package manager was busy, and on
+Windows also during a patch run.
+
+Not tested on a real host:
+
+- `yum` (RHEL 7, CentOS 7): only in a container, without a reboot.
+- Reboot after patching on Windows while another installer or Windows' own automatic updates are running.
 
 ## Known limitations
 
