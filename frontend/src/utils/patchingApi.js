@@ -7,6 +7,7 @@ const DRY_RUN_TIMEOUT_MS = 30000;
 // Covers the agent's Windows Update search (15 min) and winget list (5 min) limits.
 const DRY_RUN_RUNNING_CAP_MS = 25 * 60 * 1000;
 const DRY_RUN_MAX_FETCH_ERRORS = 3;
+const REBOOT_TIMEOUT_MS = 30000;
 
 export const STILL_RUNNING_MESSAGE =
 	"Validation is still running on the host. Check Runs & History for the result.";
@@ -178,6 +179,12 @@ export const patchingAPI = {
 	stopRun: (id) =>
 		api.post(`/patching/runs/${id}/stop`).then((res) => res.data),
 	deleteRun: (id) => api.delete(`/patching/runs/${id}`),
+	rebootHost: (host_id) =>
+		api
+			.post(`/patching/hosts/${host_id}/reboot`, null, {
+				timeout: REBOOT_TIMEOUT_MS,
+			})
+			.then((res) => res.data),
 	getPreviewRun: (host_id) =>
 		api
 			.get("/patching/preview-run", { params: { host_id } })

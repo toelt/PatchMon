@@ -28,6 +28,13 @@ here. Version numbers from 2.2.0 onwards are the fork's own.
 
 Details are in the [Admin Guide](docs/patchmon-admin-guide.md), section "Reboot after patching".
 
+### Reboot button
+
+- A **Reboot** button on the host page reboots one Linux or Windows host without a patch run. It needs agent 2.4.0 or later and the
+  permission to manage patching.
+- It is refused, with the reason, while a patch run or the package manager is active.
+- Who rebooted which host is written to the `audit_logs` table and the server log. There is no page for it.
+
 ### Alerts and reboot detection
 
 - `host_down` is raised only after a host has been down for the alert delay, 120 seconds by default, so a normal reboot raises no alert.
@@ -54,11 +61,11 @@ A patch run followed by a real reboot, on virtual machines:
 | Arch Linux | `pacman` |
 
 `yum` (RHEL 7, CentOS 7) has only been tested in a container, without a reboot. Reboot after patching on Windows has
-not been tested on a real host yet.
+not been tested on a real host yet, and neither has the reboot button.
 
 ## Known limitations
 
-- FreeBSD hosts cannot reboot after patching.
+- FreeBSD hosts cannot reboot after patching or with the reboot button.
 - On Windows, an installer started in the last moment before the reboot is not blocked.
 - PatchMon has no recurring schedule: someone still starts each patch run. A policy only decides when that run fires.
 - A **Reboot Required** alert stays open after the host has rebooted.
@@ -69,13 +76,12 @@ not been tested on a real host yet.
 
 ## Planned
 
-- A reboot button on the host page.
 - Patching several hosts selected in the host list.
 
 ## Building
 
 ```bash
-./docker/build.sh --version 2.3.0 --tag 2.3.0
+./docker/build.sh --version 2.4.0 --tag 2.4.0
 ```
 
 The build needs Docker, Go, Node.js, npm and make. The Dockerfile base image comes from `dhi.io`, which needs a Docker Hub account.

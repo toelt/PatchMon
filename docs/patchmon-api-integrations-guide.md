@@ -5345,7 +5345,7 @@ If issues persist:
 These endpoints drive the Patching UI. They use a **signed-in user JWT**, not Integration API Basic Auth. Scoped `/api/v1/api/...` credentials cannot trigger patch runs.
 
 **Authentication:** `Authorization: Bearer <jwt>` (or the session cookie from the web UI).  
-**Permissions:** `can_view_hosts` for reads; `can_manage_patching` to trigger, approve, or change policies. The `patching` module must be enabled; policy writes also need `patching_policies`.
+**Permissions:** `can_view_hosts` for reads; `can_manage_patching` to trigger, approve, change policies, or reboot a host. The `patching` module must be enabled; policy writes also need `patching_policies`.
 
 Base path: `/api/v1`.
 
@@ -5359,7 +5359,7 @@ Optional boolean on trigger, approve, and policy create/update. Omitted is not t
 | `true` | Request a reboot after a successful real patch. Rejected with `400` on FreeBSD, and when the agent is older than 2.2.0 (Ubuntu), 2.3.0 (other Linux distributions) or 2.4.0 (Windows). Dry runs never reboot; the value is saved for a later approval. |
 | `false` | Do not reboot. Overrides an enabled policy. Allowed on every host, including older agents. |
 
-Trigger, approve, run list and run detail responses include `reboot_after_patch` as the **saved choice**, not proof that a reboot completed. Preview (`GET /patching/preview-run?host_id=`) adds `reboot_after_patch_supported` and `reboot_after_patch_reason`.
+Trigger, approve, run list and run detail responses include `reboot_after_patch` as the **saved choice**, not proof that a reboot completed. Preview (`GET /patching/preview-run?host_id=`) adds `reboot_after_patch_supported` and `reboot_after_patch_reason`, and for [rebooting a host](#reboot-a-host) `reboot_now_supported` and `reboot_now_reason`.
 
 ### Trigger a run
 
@@ -5421,6 +5421,33 @@ Omit `reboot_after_patch` to copy the validation or pending-approval run's saved
 ```
 
 `reboot_after_patch` defaults to `false`. On update, omitting the field leaves the stored default unchanged. Enabling it is a default for assigned hosts that can reboot after patching, not a reboot of every member of a mixed policy.
+
+### Reboot a host
+
+**Endpoint:** `POST /api/v1/patching/hosts/{hostId}/reboot`
+
+Reboots one host now, without a patch run. No request body. The call waits up to 25 seconds for the agent's answer, so set the client timeout to at least 30 seconds.
+
+| Status | Meaning |
+|---|---|
+| `200` | `status` is `started`: the host accepted the reboot command. Not proof that it came back. |
+| `202` | `status` is `unknown`: the agent did not answer in time. The host may still reboot. |
+| `400` | Invalid host ID, unsupported operating system, or an agent older than 2.4.0. |
+| `404` | Host not found. |
+| `409` | Refused, with the reason in `error`: agent not connected, active patch run, busy package manager, or another reboot request still waiting. |
+| `502` | The request could not be sent to the agent. |
+
+```bash
+curl -s --max-time 30 -X POST https://patchmon.example.com/api/v1/patching/hosts/HOST_UUID/reboot \
+  -H "Authorization: Bearer YOUR_JWT"
+```
+
+```json
+{
+  "status": "started",
+  "message": "The host is rebooting"
+}
+```
 
 ### Related
 

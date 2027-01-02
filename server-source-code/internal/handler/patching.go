@@ -65,6 +65,9 @@ type PatchingHandler struct {
 	// call-sites don't need to thread these values immediately.
 	hub      *patchstream.Hub
 	registry *agentregistry.Registry
+
+	rebootReplies *RebootReplies
+	audit         *store.AuditLogsStore
 }
 
 // NewPatchingHandler creates a new patching handler.
@@ -641,6 +644,7 @@ func (h *PatchingHandler) PreviewRun(w http.ResponseWriter, r *http.Request) {
 	if rebootEligibilityErr != nil {
 		rebootReason = fmt.Sprint(rebootEligibilityErr.Body["error"])
 	}
+	rebootNowReason := rebootNowUnsupportedReason(host)
 	JSON(w, http.StatusOK, map[string]interface{}{
 		"host_id":                      hostID,
 		"host_name":                    hostName,
@@ -651,6 +655,8 @@ func (h *PatchingHandler) PreviewRun(w http.ResponseWriter, r *http.Request) {
 		"reboot_after_patch":           policy != nil && policy.RebootAfterPatch,
 		"reboot_after_patch_supported": rebootSupported,
 		"reboot_after_patch_reason":    rebootReason,
+		"reboot_now_supported":         rebootNowReason == "",
+		"reboot_now_reason":            rebootNowReason,
 	})
 }
 

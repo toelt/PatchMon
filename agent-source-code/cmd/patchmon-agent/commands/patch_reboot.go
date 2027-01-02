@@ -135,6 +135,7 @@ func watchAcceptedReboot(stillUp func()) {
 	time.AfterFunc(rebootStillUpAfter, func() {
 		releaseReboot()
 		stillUp()
+		applyDeferredAgentUpdate()
 	})
 }
 

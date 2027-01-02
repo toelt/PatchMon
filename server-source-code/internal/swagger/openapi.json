@@ -1895,6 +1895,63 @@
 				}
 			}
 		},
+		"/patching/hosts/{hostId}/reboot": {
+			"post": {
+				"tags": ["Patching (web UI)"],
+				"summary": "Reboot a host now",
+				"description": "Asks the connected agent to reboot the host and waits up to 25 seconds for its answer. Needs agent 2.4.0+ on a supported Linux or Windows host. Refused, never postponed, while a patch run or the package manager is active. Requires can_manage_patching.",
+				"security": [{ "bearerAuth": [] }],
+				"parameters": [
+					{
+						"name": "hostId",
+						"in": "path",
+						"required": true,
+						"schema": { "type": "string", "format": "uuid" }
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The host accepted the reboot command",
+						"content": {
+							"application/json": {
+								"example": {
+									"status": "started",
+									"message": "The host is rebooting"
+								}
+							}
+						}
+					},
+					"202": {
+						"description": "The agent did not answer in time; the host may still reboot",
+						"content": {
+							"application/json": {
+								"example": {
+									"status": "unknown",
+									"message": "The agent did not answer in time. The host may still reboot."
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "Invalid host ID, unsupported operating system or agent too old"
+					},
+					"401": { "description": "Unauthorized" },
+					"403": { "description": "Forbidden" },
+					"404": { "description": "Host not found" },
+					"409": {
+						"description": "Refused: agent not connected, active patch run, busy package manager or another request pending",
+						"content": {
+							"application/json": {
+								"example": {
+									"error": "The agent on this host is not connected"
+								}
+							}
+						}
+					},
+					"502": { "description": "The request could not be sent to the agent" }
+				}
+			}
+		},
 		"/patching/runs/{id}/approve": {
 			"post": {
 				"tags": ["Patching (web UI)"],
@@ -1951,7 +2008,7 @@
 			"get": {
 				"tags": ["Patching (web UI)"],
 				"summary": "Preview schedule and reboot eligibility for a host",
-				"description": "Returns the resolved policy default and whether this host can honour reboot_after_patch.",
+				"description": "Returns the resolved policy default, whether this host can honour reboot_after_patch, and whether it can be rebooted with POST /patching/hosts/{hostId}/reboot.",
 				"security": [{ "bearerAuth": [] }],
 				"parameters": [
 					{
@@ -1970,7 +2027,9 @@
 									"host_id": "550e8400-e29b-41d4-a716-446655440000",
 									"reboot_after_patch": true,
 									"reboot_after_patch_supported": true,
-									"reboot_after_patch_reason": ""
+									"reboot_after_patch_reason": "",
+									"reboot_now_supported": true,
+									"reboot_now_reason": ""
 								}
 							}
 						}

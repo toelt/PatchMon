@@ -678,6 +678,7 @@ If there's a pending patch run awaiting a fresh post-patch report, you'll see an
 | **Apply** | Appears only when pending config changes (e.g. integration toggles) need to be pushed to the agent. | Yes |
 | **Fetch Report** | Sends a WebSocket command asking the agent to collect and submit a fresh report now. | Yes |
 | **Patch all** | Opens the Patching wizard pre-scoped to this host. On Windows hosts it needs agent 2.1.4 or later (see [Windows patching](#windows-patching)). | Yes |
+| **Reboot** | Reboots the host now, after a confirmation. See [Reboot button](#reboot-button). | Yes |
 | **Deploy Agent** (key icon) | Opens the Credentials modal with the install command and API credentials. | No |
 | **Refresh** (circular arrow) | Re-fetches host data from the PatchMon server (UI only). | No |
 | **Delete host** (trash icon) | Opens a confirmation dialog and then removes the host record. | No |
@@ -921,6 +922,7 @@ Quick reference for the most-asked "how do I…" questions:
 | Re-copy the install command | **Deploy Agent** (key icon) → **Quick Install** |
 | Rotate the API key | **Deploy Agent** → **API Credentials** → **Regenerate** |
 | Patch this single host | Page header → **Patch all** (opens wizard scoped to host) |
+| Reboot this host | Page header → **Reboot** |
 | Permanently remove the host | Page header → trash icon |
 
 ### Mobile Layout
@@ -1456,6 +1458,7 @@ Patching uses two RBAC permissions on top of the module gate:
 |---|---|---|
 | View dashboard, list runs, open a run, watch the live stream | `can_view_hosts` | `GET /patching/*` |
 | Trigger a run, approve, retry validation, stop, delete a run | `can_manage_patching` | `POST /patching/trigger`, `POST /patching/runs/{id}/approve`, etc. |
+| Reboot a host from its detail page | `can_manage_patching` | `POST /patching/hosts/{hostId}/reboot` |
 | View policies | `can_view_hosts` | `GET /patching/policies` |
 | Create, edit, delete policies and policy assignments / exclusions | `can_manage_patching` | `POST/PUT/DELETE /patching/policies/*` |
 
@@ -1714,7 +1717,7 @@ One failed item does not stop the others. The run ends **Failed** if any item fa
 
 ##### Restarts
 
-PatchMon restarts a Windows host only when [Reboot after patching](#reboot-after-patching-ubuntuapt) is enabled for the run and the run ends **Completed**. A run that ends **Failed** or is stopped never restarts the host, even if some of its updates were installed. When an update needs a restart:
+A patch run restarts a Windows host only when [Reboot after patching](#reboot-after-patching-ubuntuapt) is enabled for the run and the run ends **Completed**. A run that ends **Failed** or is stopped never restarts the host, even if some of its updates were installed. When an update needs a restart:
 
 - Run Detail shows a banner: "A restart is required to finish installing updates." and the item's **Restart** column is marked.
 - The host is flagged as needing a reboot as soon as the run ends, without waiting for the next report, and a `patch_reboot_required` notification is sent, unless PatchMon is about to restart the host itself.
@@ -1927,7 +1930,7 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 
 ### Reboot after patching (Linux and Windows) {#reboot-after-patching-ubuntuapt}
 
-**Reboot after patching** is an opt-in action for Linux and Windows hosts. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests a reboot after every successful real patch run, including a run that installed no updates.
+**Reboot after patching** is an opt-in action for Linux and Windows hosts. It is not based on whether a reboot is required. To reboot a host without patching it, use the [Reboot button](#reboot-button). When enabled, the agent requests a reboot after every successful real patch run, including a run that installed no updates.
 
 | Hosts | Package manager | Agent version |
 |---|---|---|
@@ -2000,6 +2003,33 @@ Run Detail shows the saved choice separately and labels it as a request only. It
 1. Disable **Reboot after patching** on policies and choose **Do not reboot** for future wizard runs. This prevents new opt-ins but **does not change existing runs**.
 2. For already queued, scheduled, or pending opted-in runs, delete them where the normal run-status rules allow it, or deploy a compatible server/agent build that disables emission or honoring of the field. Editing policies alone is insufficient. A reboot command already issued cannot be cancelled from the UI.
 3. Roll back application binaries before considering schema rollback. The down migrations are **000067** (`host_down` alert delay), **000066** (`patch_runs`) and then **000065** (`patch_policies`); do not run them while binaries that expect those columns are still active.
+
+---
+
+### Reboot button {#reboot-button}
+
+The **Reboot** button on the Host Detail page reboots one host now, without a patch run. It needs the `can_manage_patching` permission and **agent 2.4.0 or later**, and works on the same Linux and Windows hosts as [Reboot after patching](#reboot-after-patching-ubuntuapt). FreeBSD is not supported. When the button is disabled, its tooltip says why.
+
+After you confirm, the page shows one of three results:
+
+| Result | Meaning |
+|---|---|
+| The host is rebooting | The host accepted the reboot command. PatchMon does not check that it came back; the connection status shows that. |
+| Refused, with the reason | The host was not rebooted. |
+| The agent did not answer in time | The result is unknown and the host may still reboot. Check the connection status before trying again. |
+
+The reboot is refused, never postponed, when:
+
+- a patch run is queued, waiting for validation or in progress on the host
+- the agent is updating itself or the host is already about to reboot
+- a package manager is still busy after 15 seconds, or the agent could not check that
+- another reboot request for the host is still waiting for its answer
+
+On Windows, logged-in users get a 60-second warning, then open applications are closed and unsaved work is lost. An administrator can cancel the restart in that time with `shutdown /a`. PatchMon does not report the cancelled restart, except in the agent's log, and accepts patch runs again after 10 minutes.
+
+On Windows and with `pacman`, an installer started in the last moment before the reboot is not blocked.
+
+Every request is written to the server log and to the `audit_logs` table (event `host_reboot`) with the user, the host and the result. PatchMon has no page that shows this table.
 
 ---
 

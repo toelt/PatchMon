@@ -52,6 +52,7 @@ import {
 	ConfigVersionValue,
 	HostIdentityBanners,
 } from "../components/host/HostIdentity";
+import RebootHostButton from "../components/host/RebootHostButton";
 import InlineEdit from "../components/InlineEdit";
 import InlineMultiGroupEdit from "../components/InlineMultiGroupEdit";
 import { PackageListDisplay } from "../components/PackageListDisplay";
@@ -1981,6 +1982,7 @@ const HostDetail = () => {
 								<span className="sm:hidden">Patch</span>
 							</button>
 						)}
+						<RebootHostButton host={host} connected={!!wsStatus?.connected} />
 						{reportMessage.text && (
 							<p className="text-xs mt-1.5 text-secondary-600 dark:text-white">
 								{reportMessage.text}

@@ -4140,6 +4140,8 @@ Reboot-after-patch works on Linux hosts patched with `apt`, `dnf`, `yum`, `zyppe
 
 For rollback, disable new opt-ins and use a compatible server/agent build that disables emission or honoring of `reboot_after_patch` for already queued runs. Policy edits alone do not alter saved run choices. Roll back binaries before considering the down migrations: **000067** for the `host_down` alert delay, then **000066** for `patch_runs`, then **000065** for `patch_policies`. See [Reboot after patching (Linux and Windows)](patchmon-admin-guide#reboot-after-patching-ubuntuapt) for inheritance, status meanings, and the full rollback procedure.
 
+The **Reboot** button on the Host Detail page needs **agent 2.4.0 or later** on every supported platform. The server sends the request over the agent's WebSocket connection and waits up to 25 seconds for the answer, so a reverse proxy in front of PatchMon must allow requests of that length. The answer is matched in server memory: run a single server instance. See [Reboot button](patchmon-admin-guide#reboot-button).
+
 ### Table of Contents
 
 - [Reboot-after-patch compatibility (Linux)](#ubuntuapt-reboot-compatibility)
@@ -5441,7 +5443,7 @@ The Windows agent reports installed applications (read from the Windows registry
 - **Agent version.** The server refuses Windows patch runs for hosts on an agent older than 2.1.4. Upgrade the agent before patching Windows hosts.
 - **WSUS.** A host configured for WSUS needs no extra configuration. Windows Update only offers WSUS-approved updates, so PatchMon installs only those, and the host must be able to reach its WSUS server.
 - **winget and the Visual C++ runtime.** winget is part of Microsoft's App Installer package, which Windows Server 2025 includes as standard. Hosts without it (often Windows Server 2019 and 2022, Server Core and LTSC) can patch Windows Updates but not applications. `winget.exe` needs the Visual C++ runtime, which Windows does not supply to it when it runs as Local System. The agent points winget at the Microsoft VCLibs framework package that App Installer already installs, so you do not need to install the Visual C++ Redistributable for patching to work.
-- **Restarts.** PatchMon restarts a Windows host only when **Reboot after patching** is enabled for the run (agent 2.4.0 or later). Other runs that need a restart flag the host as needing a reboot.
+- **Restarts.** A patch run restarts a Windows host only when **Reboot after patching** is enabled for the run (agent 2.4.0 or later). The **Reboot** button on the Host Detail page restarts it at once. Other runs that need a restart flag the host as needing a reboot.
 
 #### Supported Operating Systems: FreeBSD
 

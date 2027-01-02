@@ -21,6 +21,8 @@ type OnSshProxyMessage func(apiID string, msg []byte)
 // OnRDPProxyMessage is called when agent sends rdp_proxy_* messages.
 type OnRDPProxyMessage func(apiID string, msg []byte)
 
+type OnRebootResult func(apiID string, msg []byte)
+
 // OnAgentDisconnect is called when an agent's WebSocket disconnects. Used for host_down alerting.
 type OnAgentDisconnect func(ctx context.Context, apiID string)
 
@@ -37,6 +39,7 @@ type AgentWSHandler struct {
 	registry          *agentregistry.Registry
 	onSshProxyMessage OnSshProxyMessage
 	onRDPProxyMessage OnRDPProxyMessage
+	onRebootResult    OnRebootResult
 	onDisconnect      OnAgentDisconnect
 	onConnect         OnAgentConnect
 	onConnClosed      OnAgentConnClosed
@@ -71,6 +74,12 @@ func WithOnAgentConnClosed(f OnAgentConnClosed) AgentWSHandlerOption {
 func WithOnRDPProxyMessage(f OnRDPProxyMessage) AgentWSHandlerOption {
 	return func(h *AgentWSHandler) {
 		h.onRDPProxyMessage = f
+	}
+}
+
+func WithOnRebootResult(f OnRebootResult) AgentWSHandlerOption {
+	return func(h *AgentWSHandler) {
+		h.onRebootResult = f
 	}
 }
 
@@ -242,6 +251,15 @@ func (h *AgentWSHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 					h.onRDPProxyMessage(apiID, message)
 					continue
 				}
+			}
+		}
+		if h.onRebootResult != nil {
+			var msg struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(message, &msg); err == nil && msg.Type == rebootResultMessageType {
+				h.onRebootResult(apiID, message)
+				continue
 			}
 		}
 	}

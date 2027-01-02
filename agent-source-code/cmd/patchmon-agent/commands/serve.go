@@ -1948,6 +1948,7 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 			Targets          []packages.WindowsPatchTarget `json:"targets"`
 			IncludeUpdates   *bool                         `json:"include_updates"`
 			IncludeApps      *bool                         `json:"include_apps"`
+			RequestID        string                        `json:"request_id"`
 		}
 		if err := json.Unmarshal(data, &payload); err != nil {
 			logger.WithError(err).WithField("message_bytes", len(data)).Warn("Failed to parse WebSocket message")
@@ -2086,6 +2087,13 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 			}
 			logger.WithField("patch_run_id", logutil.Sanitize(payload.PatchRunID)).Info("patch_run_stop received")
 			dispatchWSMessage(out, wsMsg{kind: "patch_run_stop", patchRunID: payload.PatchRunID})
+		case "reboot_host":
+			if payload.RequestID == "" {
+				logger.Warn("reboot_host missing request_id")
+				continue
+			}
+			logger.WithField("request_id", logutil.Sanitize(payload.RequestID)).Info("reboot_host received")
+			go handleRebootNow(payload.RequestID, func(msg []byte) error { return writeWebSocketTextMessage(conn, msg) })
 		case "upgrade_ssg":
 			logger.WithField("version", payload.Version).Info("upgrade_ssg received from WebSocket")
 			dispatchWSMessage(out, wsMsg{kind: "upgrade_ssg", version: payload.Version})
