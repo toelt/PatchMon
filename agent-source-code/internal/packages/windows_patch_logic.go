@@ -464,6 +464,7 @@ const (
 	wingetRebootInitiated      uint32 = 0x8A15010B
 	wingetInUseByOtherApp      uint32 = 0x8A150111
 	wingetSourceAgreementsNeed uint32 = 0x8A150046
+	wingetInstallerMismatch    uint32 = 0x8A15008E
 )
 
 type wingetOutcome struct {
@@ -490,6 +491,8 @@ func classifyWingetUpgradeExit(code uint32, dryRun bool, output, id string) wing
 			return wingetOutcome{Status: itemNotApplicable, Message: msgUserScope}
 		case wingetPinned:
 			return wingetOutcome{Status: itemSkipped, Message: msgPinned}
+		case wingetInstallerMismatch:
+			return wingetOutcome{Status: itemSkipped, Message: msgInstallerMismatch}
 		}
 		return wingetOutcome{Status: itemFailed, Message: wingetCodeMessage(code)}
 	}
@@ -504,6 +507,8 @@ func classifyWingetUpgradeExit(code uint32, dryRun bool, output, id string) wing
 		return wingetOutcome{Status: itemNotApplicable, Message: msgUserScope}
 	case wingetPinned:
 		return wingetOutcome{Status: itemSkipped, Message: msgPinned}
+	case wingetInstallerMismatch:
+		return wingetOutcome{Status: itemSkipped, Message: msgInstallerMismatch}
 	case wingetPackageInUse, wingetFileInUse, wingetInUseByOtherApp:
 		return wingetOutcome{Status: itemFailed, Message: "Application is in use: close the app and retry"}
 	case wingetInstallInProgress:
@@ -523,7 +528,6 @@ var wingetCodeMessages = map[uint32]string{
 	0x8A150008:                 "Downloading the installer failed",
 	0x8A150011:                 "The installer's hash does not match its manifest",
 	0x8A15005E:                 "A winget source's server certificate was rejected: check TLS inspection or proxy settings",
-	0x8A15008E:                 "The update uses a different installer technology from the one the installed app uses: use the app's supported updater or a compatible installer",
 	0x8A150105:                 "Not enough disk space",
 	0x8A150107:                 "The installer needs internet access",
 	0x8A15010F:                 "Blocked by organisation policy",
@@ -615,8 +619,9 @@ func itemName(it models.PatchRunItem) string {
 }
 
 var skipReasons = map[string]string{
-	msgStoreApp:        "Microsoft Store app",
-	msgStillInstalling: "not started, Windows Update was still installing",
+	msgStoreApp:          "Microsoft Store app",
+	msgStillInstalling:   "not started, Windows Update was still installing",
+	msgInstallerMismatch: "different installer technology",
 }
 
 func skippedLabel(it models.PatchRunItem) string {
@@ -918,6 +923,8 @@ func wingetListCheckFailed(code uint32) bool {
 	}
 	return true
 }
+
+const msgInstallerMismatch = "The update uses a different installer technology from the one the installed app uses: use the app's supported updater or a compatible installer"
 
 const msgPinned = "Pinned in winget: remove the pin to update it"
 

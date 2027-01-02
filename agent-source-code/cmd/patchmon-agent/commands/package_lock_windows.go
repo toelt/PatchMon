@@ -20,8 +20,26 @@ const (
 	windowsBusyPollInterval = 10 * time.Second
 	windowsBusyCheckTimeout = time.Minute
 	windowsInstallerMutex   = `Global\_MSIExecute`
-	windowsUpdateBusyScript = `$ErrorActionPreference = 'Stop'; [bool](New-Object -ComObject Microsoft.Update.Installer).IsBusy`
 )
+
+const windowsUpdateBusyScript = `$ErrorActionPreference = 'Stop'
+$busy = [bool](New-Object -ComObject Microsoft.Update.Installer).IsBusy
+if (-not $busy) {
+  $busy = [bool]@(Get-Process | Where-Object { $_.Path -like "$env:SystemRoot\SoftwareDistribution\*" }).Count
+}
+if (-not $busy) {
+  $events = @()
+  try { $events = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=43} -MaxEvents 50) }
+  catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw } }
+  foreach ($id in @($events | ForEach-Object { ([guid]$_.Properties[1].Value).ToString() } | Select-Object -Unique)) {
+    $mutex = $null
+    try { $busy = [Threading.Mutex]::TryOpenExisting("Global\$id", [ref]$mutex) }
+    catch [UnauthorizedAccessException] { $busy = $true }
+    if ($mutex) { $mutex.Dispose() }
+    if ($busy) { break }
+  }
+}
+$busy`
 
 func acquireHostPackageLock(ctx context.Context, _ string) (release func(), err error) {
 	return waitUntilIdle(ctx, windowsBusyPollInterval, windowsInstallInProgress)

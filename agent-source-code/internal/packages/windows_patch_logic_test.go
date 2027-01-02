@@ -211,12 +211,14 @@ func TestClassifyWingetUpgradeExit(t *testing.T) {
 		{wingetPackageInUse, false, "", itemFailed, false},
 		{wingetInstallInProgress, false, "", itemFailed, false},
 		{wingetPinned, false, "", itemSkipped, false},
+		{wingetInstallerMismatch, false, "", itemSkipped, false},
 		{0x8A150008, false, "", itemFailed, false},
 		{1, false, "", itemFailed, false},
 		{0, true, "Name   Id         Version Available\n7-Zip  7zip.7zip  23.01   24.08\n", itemWouldInstall, false},
 		{0, true, "No installed package found matching input criteria.\n", itemNotApplicable, false},
 		{wingetUpdateNotApplicable, true, "", itemNotApplicable, false},
 		{wingetPinned, true, "", itemSkipped, false},
+		{wingetInstallerMismatch, true, "", itemSkipped, false},
 		{0x8A150008, true, "", itemFailed, false},
 	}
 	for _, c := range cases {
@@ -253,8 +255,11 @@ func TestWingetInstallerTechnologyMismatch(t *testing.T) {
 			{Kind: WindowsTargetWinget, ID: "Microsoft.Edge"},
 		}}, rec, &fakeWUA{}, g)
 		it := itemByID(res, "Microsoft.Edge")
-		if res.Stage != "failed" || it.Status != itemFailed || it.ExitCode == nil || *it.ExitCode != 2316632206 {
-			t.Fatalf("mismatch must remain a failed update with its original exit code: %+v", res)
+		if res.Stage != "completed" || it.Status != itemSkipped || it.ExitCode == nil || *it.ExitCode != 2316632206 {
+			t.Fatalf("mismatch must be skipped with its original exit code and not fail the run: %+v", res)
+		}
+		if !strings.Contains(res.ErrorMessage, "1 skipped: ") || !strings.Contains(res.ErrorMessage, "(different installer technology)") {
+			t.Errorf("run summary must name the skipped app and the reason: %q", res.ErrorMessage)
 		}
 		if res.RebootRequired || it.RebootRequired {
 			t.Fatal("installer mismatch must not request a reboot")
