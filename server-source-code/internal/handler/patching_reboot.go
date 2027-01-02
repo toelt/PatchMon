@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/PatchMon/PatchMon/server-source-code/internal/models"
+	"github.com/PatchMon/PatchMon/server-source-code/internal/store"
 	"github.com/PatchMon/PatchMon/server-source-code/internal/util"
 )
 
@@ -13,6 +14,8 @@ import (
 const MinRebootAfterPatchAgentVersion = "2.2.0"
 
 const MinRebootAfterPatchAllLinuxAgentVersion = "2.3.0"
+
+const MinRebootAfterPatchWindowsAgentVersion = "2.4.0"
 
 // Allow pre-release builds of the minimum version, matching the other agent gates.
 const preReleaseFloorSuffix = "-0"
@@ -33,22 +36,32 @@ func rebootAfterPatchEligibilityError(host *models.Host, requested, dryRun bool)
 	if !requested || dryRun {
 		return nil
 	}
-	packageManager := hostPackageManager(host)
-	if !slices.Contains(rebootAfterPatchPackageManagers, packageManager) {
+	minVersion := minRebootAfterPatchAgentVersion(host)
+	if minVersion == "" {
 		return badRunRequest(msgRebootAfterPatchUnsupportedOS)
 	}
-	minVersion := MinRebootAfterPatchAllLinuxAgentVersion
-	if packageManager == "apt" && isUbuntu(host.OSType) {
-		minVersion = MinRebootAfterPatchAgentVersion
-	}
-	version := ""
-	if host.AgentVersion != nil {
-		version = *host.AgentVersion
-	}
-	if version == "" || util.CompareVersions(version, minVersion+preReleaseFloorSuffix) < 0 {
+	if !agentVersionAtLeast(host, minVersion) {
 		return badRunRequest("Update the PatchMon agent on this host to v" + minVersion + " or later to reboot after patching")
 	}
 	return nil
+}
+
+func minRebootAfterPatchAgentVersion(host *models.Host) string {
+	packageManager := hostPackageManager(host)
+	switch {
+	case host != nil && store.IsWindowsOSType(host.OSType):
+		return MinRebootAfterPatchWindowsAgentVersion
+	case !slices.Contains(rebootAfterPatchPackageManagers, packageManager):
+		return ""
+	case packageManager == "apt" && isUbuntu(host.OSType):
+		return MinRebootAfterPatchAgentVersion
+	}
+	return MinRebootAfterPatchAllLinuxAgentVersion
+}
+
+func agentVersionAtLeast(host *models.Host, minVersion string) bool {
+	return host.AgentVersion != nil && *host.AgentVersion != "" &&
+		util.CompareVersions(*host.AgentVersion, minVersion+preReleaseFloorSuffix) >= 0
 }
 
 func hostPackageManager(host *models.Host) string {

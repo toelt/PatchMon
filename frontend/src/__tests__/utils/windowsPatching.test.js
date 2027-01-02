@@ -15,6 +15,7 @@ import {
 	windowsBadges,
 	windowsPatchAllSummary,
 	windowsPatchInfo,
+	windowsRestartNote,
 	windowsSourceLabel,
 } from "../../utils/windowsPatching";
 
@@ -95,6 +96,16 @@ describe("windowsPatchInfo", () => {
 		expect(info.optional).toBe(true);
 		expect(info.driver).toBe(true);
 		expect(info.featureUpgrade).toBe(true);
+	});
+});
+
+describe("windowsRestartNote", () => {
+	it("says what happens for each reboot choice", () => {
+		expect(windowsRestartNote(false)).toContain("PatchMon does not restart it");
+		expect(windowsRestartNote(true)).toContain("60-second warning");
+		expect(windowsRestartNote(null)).toBe(
+			"The host may need a restart afterwards.",
+		);
 	});
 });
 

@@ -17,7 +17,12 @@ func stubReboot(t *testing.T) {
 	t.Helper()
 	stubAgentUpdater(t)
 	previousLogger, previousLock, previousReport := logger, acquirePackageLock, reportRebootBlocked
-	previousNotice, previousRetry := packageLockNotice, rebootRetryInterval
+	previousNotice, previousRetry, previousStillUp := packageLockNotice, rebootRetryInterval, rebootStillUpAfter
+	previousRun, previousOS := runRebootCommand, hostOS
+	runRebootCommand = func(_ context.Context, name string, _ ...string) error {
+		t.Errorf("the test tried to run %s", name)
+		return errors.New("not in tests")
+	}
 	packageLockNotice, rebootRetryInterval = 10*time.Millisecond, time.Millisecond
 	reportRebootBlocked = func(string, string) {}
 	logger = logrus.New()
@@ -25,7 +30,8 @@ func stubReboot(t *testing.T) {
 	acquirePackageLock = func(context.Context, string) (func(), error) { return func() {}, nil }
 	t.Cleanup(func() {
 		logger, acquirePackageLock, reportRebootBlocked = previousLogger, previousLock, previousReport
-		packageLockNotice, rebootRetryInterval = previousNotice, previousRetry
+		packageLockNotice, rebootRetryInterval, rebootStillUpAfter = previousNotice, previousRetry, previousStillUp
+		runRebootCommand, hostOS = previousRun, previousOS
 	})
 }
 
@@ -226,12 +232,12 @@ func TestRebootCommandIsRetried(t *testing.T) {
 }
 
 func TestSupportsRebootAfterPatch(t *testing.T) {
-	for _, packageManager := range []string{"apt", "dnf", "yum", "zypper", "apk", "pacman"} {
+	for _, packageManager := range []string{"apt", "dnf", "yum", "zypper", "apk", "pacman", "windows"} {
 		if !supportsRebootAfterPatch(packageManager) {
 			t.Errorf("%s is not supported", packageManager)
 		}
 	}
-	for _, packageManager := range []string{"", "pkg", "windows", "unknown"} {
+	for _, packageManager := range []string{"", "pkg", "unknown"} {
 		if supportsRebootAfterPatch(packageManager) {
 			t.Errorf("%q is supported", packageManager)
 		}

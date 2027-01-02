@@ -301,7 +301,7 @@ func (h *PatchingHandler) ServePatchOutput(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		if required != nil {
-			h.recordRunRebootRequired(r.Context(), host, run, *required)
+			h.recordRunRebootRequired(r.Context(), host, run, body.Stage, *required)
 		}
 	}
 	if ended && body.Stage == "completed" && !run.DryRun {
@@ -472,11 +472,17 @@ func truncateReason(reason string) string {
 	return reason
 }
 
-func notifiesRebootRequired(run *db.GetPatchRunByIDRow) bool {
-	return !run.RebootAfterPatch
+func rebootRequiredDetail(run *db.GetPatchRunByIDRow, stage string) string {
+	switch {
+	case !run.RebootAfterPatch:
+		return "needs a restart to finish a patch run."
+	case stage != "completed":
+		return "needs a restart to finish installing updates. It was not rebooted because the patch run did not complete."
+	}
+	return ""
 }
 
-func (h *PatchingHandler) recordRunRebootRequired(ctx context.Context, host *models.Host, run *db.GetPatchRunByIDRow, required bool) {
+func (h *PatchingHandler) recordRunRebootRequired(ctx context.Context, host *models.Host, run *db.GetPatchRunByIDRow, stage string, required bool) {
 	if err := h.patchRuns.SetRebootRequired(ctx, run.ID, required); err != nil {
 		h.log.Error("patching: failed to record reboot_required", "patch_run_id", run.ID, "error", err)
 	}
@@ -486,8 +492,8 @@ func (h *PatchingHandler) recordRunRebootRequired(ctx context.Context, host *mod
 	if err := h.hosts.SetPatchRebootPending(ctx, host.ID, patchRestartReason); err != nil {
 		h.log.Error("patching: failed to set host reboot status", "host_id", host.ID, "error", err)
 	}
-	if notifiesRebootRequired(run) {
-		h.emitRebootRequired(ctx, host, run, "needs a restart to finish a patch run.")
+	if detail := rebootRequiredDetail(run, stage); detail != "" {
+		h.emitRebootRequired(ctx, host, run, detail)
 	}
 }
 

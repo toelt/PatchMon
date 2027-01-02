@@ -1772,9 +1772,9 @@ export function PoliciesTab() {
 											Reboot after patching
 										</label>
 										<p className="mt-1 text-xs text-secondary-500 dark:text-secondary-400">
-											Default for assigned Linux hosts. The host reboots after
-											every successful real patch run; dry runs never reboot.
-											This can be overridden per run.
+											Default for assigned Linux and Windows hosts. The host
+											reboots after every successful real patch run; dry runs
+											never reboot. This can be overridden per run.
 										</p>
 									</div>
 								</div>

@@ -1824,7 +1824,7 @@
 			"post": {
 				"tags": ["Patching (web UI)"],
 				"summary": "Trigger a patch run",
-				"description": "Creates a patch run for one host. reboot_after_patch is optional: omit to inherit the policy default (true only on eligible Linux hosts: Ubuntu with agent 2.2.0+, other distributions with agent 2.3.0+), true to request a reboot after a successful real patch (400 if the host cannot honour it), false to opt out. Dry runs never reboot. Requires can_manage_patching.",
+				"description": "Creates a patch run for one host. reboot_after_patch is optional: omit to inherit the policy default (true only on eligible hosts: Ubuntu with agent 2.2.0+, other Linux distributions with agent 2.3.0+, Windows with agent 2.4.0+), true to request a reboot after a successful real patch (400 if the host cannot honour it), false to opt out. Dry runs never reboot. Requires can_manage_patching.",
 				"security": [{ "bearerAuth": [] }],
 				"requestBody": {
 					"required": true,
@@ -1985,7 +1985,7 @@
 			"post": {
 				"tags": ["Patching (web UI)"],
 				"summary": "Create a patch policy",
-				"description": "reboot_after_patch defaults to false. When true, it is a default for assigned Linux hosts that can reboot after patching; other members inherit false unless a run sends explicit true.",
+				"description": "reboot_after_patch defaults to false. When true, it is a default for assigned hosts that can reboot after patching; other members inherit false unless a run sends explicit true.",
 				"security": [{ "bearerAuth": [] }],
 				"requestBody": {
 					"required": true,

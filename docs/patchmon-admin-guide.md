@@ -1714,15 +1714,15 @@ One failed item does not stop the others. The run ends **Failed** if any item fa
 
 ##### Restarts
 
-**PatchMon never restarts a Windows host.** When an update needs a restart:
+PatchMon restarts a Windows host only when [Reboot after patching](#reboot-after-patching-ubuntuapt) is enabled for the run and the run ends **Completed**. A run that ends **Failed** or is stopped never restarts the host, even if some of its updates were installed. When an update needs a restart:
 
 - Run Detail shows a banner: "A restart is required to finish installing updates." and the item's **Restart** column is marked.
-- The host is flagged as needing a reboot as soon as the run ends, without waiting for the next report, and a `patch_reboot_required` notification is sent.
+- The host is flagged as needing a reboot as soon as the run ends, without waiting for the next report, and a `patch_reboot_required` notification is sent, unless PatchMon is about to restart the host itself.
 - The host keeps showing **Reboot pending** until it has actually restarted, even if Windows' own restart signals clear earlier, with the reason "Restart required to finish a patch run". PatchMon notices the restart from the host's boot time on its next report or ping.
 - An app upgrade that finished while the app was open may leave some files to be replaced at the next restart. That item is marked as needing a restart with "Installed; some files will be replaced at the next restart."
 - An update that has installed and is waiting for the restart shows as **pending restart** in the host's package list and is not offered again.
 
-Restart the host when it suits you. If a restart is still pending from an earlier install, Windows may refuse further installs; those items end **Skipped** with "Restart pending from an earlier install; restart the host and run again."
+Without **Reboot after patching**, restart the host when it suits you. If a restart is still pending from an earlier install, Windows may refuse further installs; those items end **Skipped** with "Restart pending from an earlier install; restart the host and run again."
 
 ##### Stopping a run, and long runs
 
@@ -1925,9 +1925,9 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 
 ---
 
-### Reboot after patching (Linux) {#reboot-after-patching-ubuntuapt}
+### Reboot after patching (Linux and Windows) {#reboot-after-patching-ubuntuapt}
 
-**Reboot after patching** is an opt-in action for Linux hosts. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests a reboot after every successful real patch run, including a run that installed no updates.
+**Reboot after patching** is an opt-in action for Linux and Windows hosts. It is not a general reboot button and it is not based on whether a reboot is required. When enabled, the agent requests a reboot after every successful real patch run, including a run that installed no updates.
 
 | Hosts | Package manager | Agent version |
 |---|---|---|
@@ -1937,12 +1937,17 @@ Same as Flow B, but starting from the **Packages** page. The wizard discovers wh
 | openSUSE, SLES | `zypper` | 2.3.0 or later |
 | Alpine | `apk` | 2.3.0 or later |
 | Arch, Manjaro | `pacman` | 2.3.0 or later |
+| Windows | Windows Update, winget | 2.4.0 or later |
 
-FreeBSD and Windows are not supported. With `yum` on RHEL 7 and CentOS 7, waiting for the package manager was tested in a container, but a full reboot of a host was not.
+FreeBSD is not supported. With `yum` on RHEL 7 and CentOS 7, waiting for the package manager was tested in a container, but a full reboot of a host was not.
 
 > **Upgrading to 2.3.0:** a policy with **Reboot after patching** enabled used to skip the reboot on hosts other than Ubuntu. Those hosts **do reboot** after a successful patch run once their agent is 2.3.0 or later. Check the hosts assigned to such policies before you upgrade.
+>
+> **Upgrading to 2.4.0:** the same now applies to Windows hosts. Windows hosts covered by a policy with **Reboot after patching** enabled **do reboot** once their agent is 2.4.0 or later.
 
 The agent runs `systemctl reboot` on hosts with systemd and `reboot` on hosts with OpenRC. If neither init system is running, or if containers, read-only systems, and restricted environments reject the reboot command, the patch remains `completed`. The agent logs `Patch run completed but reboot preflight failed` or `Patch run completed but reboot failed`, and an administrator must recover or reboot manually.
+
+On Windows the agent runs `shutdown.exe /r /t 60`. Logged-in users see a message that the computer restarts in 60 seconds. After that Windows closes open applications without asking, so unsaved work is lost. An administrator can cancel the restart during those 60 seconds with `shutdown /a`. The agent refuses new patch runs while the restart is pending. If the host is still running ten minutes later, the agent accepts patch runs again, and if the host needs the restart, the server sends the **Reboot Required** notification.
 
 Before rebooting, the agent waits until no other package manager is installing packages, for example unattended updates or a manual `apt` or `dnf`. It waits without a time limit, and then reboots. A reboot command that fails is tried three times.
 
@@ -1953,8 +1958,9 @@ Before rebooting, the agent waits until no other package manager is installing p
 | `zypper` | The zypp lock and the RPM transaction lock |
 | `apk` | The apk database lock |
 | `pacman` | The pacman lock file `db.lck` to disappear |
+| Windows | Windows Installer (MSI) and Windows Update to have no installation in progress |
 
-Except with `pacman`, the agent then holds the lock until the host goes down. A package manager started in that moment waits or stops with a lock error and changes nothing. The `pacman` lock file would outlive the reboot and block later updates, so the agent does not create one: a `pacman` started in the last moment before the reboot can be interrupted. If a crashed `pacman` left `db.lck` behind, the reboot waits until the file is removed.
+Except with `pacman` and on Windows, the agent then holds the lock until the host goes down. A package manager started in that moment waits or stops with a lock error and changes nothing. The `pacman` lock file would outlive the reboot and block later updates, so the agent does not create one: a `pacman` started in the last moment before the reboot can be interrupted. Windows offers no lock the agent could hold, so the same applies to an installer started there in the last moment, and to installers that use neither MSI nor Windows Update. If a crashed `pacman` left `db.lck` behind, the reboot waits until the file is removed.
 
 If another patch run started on the host in the meantime, the reboot waits for that run to finish. It is cancelled when that run fails or is stopped, because packages may be half-configured. Once the agent has decided to reboot, it refuses new patch runs until the host is back.
 
@@ -1972,7 +1978,7 @@ If the host needs a restart and the reboot is still waiting for the package mana
 | Operation | Behaviour |
 |---|---|
 | Fresh trigger with explicit true/false | The explicit value wins over the policy. |
-| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. A policy default of true applies only on eligible Linux hosts; other hosts save false. No policy means false. |
+| Fresh trigger with the field omitted | The effective policy at trigger time is resolved and saved on the run. A policy default of true applies only on eligible hosts; other hosts save false. No policy means false. |
 | Validation or pending-approval creation | The resolved choice is saved for a possible later execution, but the dry run itself never reboots. |
 | Approval with explicit true/false | The approval override wins. |
 | Approval with the field omitted | The source validation/pending run's saved choice is copied when the host can reboot; otherwise the execution saves false. The current policy is not consulted for this field. |
@@ -1981,13 +1987,13 @@ If the host needs a restart and the reboot is still waiting for the package mana
 
 A reusable validation run submitted for a second approval keeps its saved choice. The wizard blocks an explicit override that differs from the saved choice in that path rather than silently ignoring it; choose **Approve now** to apply an override.
 
-Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. An explicit reboot request on an unsupported host or old agent is rejected before package changes. A policy default or copied saved choice of true is applied only on eligible Linux hosts; other members inherit false and still patch. Dry runs never reboot. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
+Both policy and run columns default to false, so existing rows and clients that omit the field keep the old no-reboot behaviour. Explicit false is different from omission and overrides an enabled policy. An explicit reboot request on an unsupported host or old agent is rejected before package changes. A policy default or copied saved choice of true is applied only on eligible hosts; other members inherit false and still patch. Dry runs never reboot. A new agent talking to an older server fails closed when the completion acknowledgement is absent, so it does not reboot without evidence.
 
 #### Run Detail is not proof of a reboot
 
 `reboot_after_patch` is the **saved choice**. `reboot_required` is the agent's independent detection that a restart is needed. One does not imply the other.
 
-Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`. The reboot is not reported as `host_down` when the host is back within the **Alert delay** of that alert type, 120 seconds by default. Raise it in **Reporting → Alert Lifecycle** if your hosts take longer to boot. A run that reboots the host itself does not send the **Reboot Required** notification unless the reboot is held up. Runs without a reboot send it whenever the host needs one.
+Run Detail shows the saved choice separately and labels it as a request only. It does **not** claim that a reboot completed: there is no reboot-completion timestamp or boot-time verification in this release. An expected agent disconnect after a confirmed `completed` patch does not change that patch's status to `agent_disconnected`. The reboot is not reported as `host_down` when the host is back within the **Alert delay** of that alert type, 120 seconds by default. Raise it in **Reporting → Alert Lifecycle** if your hosts take longer to boot. A run that reboots the host itself does not send the **Reboot Required** notification unless the reboot is held up, or the run fails on Windows after installing updates that need a restart. Runs without a reboot send it whenever the host needs one.
 
 #### Rollback
 

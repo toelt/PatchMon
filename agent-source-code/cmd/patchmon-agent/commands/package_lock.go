@@ -89,15 +89,6 @@ func acquireLock(ctx context.Context, path string, poll time.Duration, try tryLo
 	}
 }
 
-func waitForNextPoll(ctx context.Context, path string, poll time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return fmt.Errorf("%s is held by another process: %w", path, ctx.Err())
-	case <-time.After(poll):
-		return nil
-	}
-}
-
 func acquireZyppLock(ctx context.Context, rpmLock, pidPath, procDir string, poll time.Duration) (release func(), err error) {
 	for {
 		release, err := acquireFileLock(ctx, rpmLock, poll)
@@ -136,18 +127,13 @@ func zyppRunning(pidPath, procDir string) (bool, error) {
 }
 
 func waitForLockFileRemoval(ctx context.Context, path string, poll time.Duration) (release func(), err error) {
-	for {
+	return waitUntilIdle(ctx, poll, func(context.Context) (string, error) {
 		_, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
-			return func() {}, nil
+			return "", nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		if err := waitForNextPoll(ctx, path, poll); err != nil {
-			return nil, err
-		}
-	}
+		return path, err
+	})
 }
 
 func rpmLockPath(ctx context.Context) (string, error) {

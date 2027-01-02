@@ -46,10 +46,11 @@ import {
 	isWindowsScopeValid,
 	partitionPatchableHosts,
 	patchErrorMessage,
-	RESTART_NOT_AUTOMATIC,
+	RESTART_MAY_BE_NEEDED,
 	UNPATCHABLE_REASON_TEXT,
 	windowsPatchAllSummary,
 	windowsPatchInfo,
+	windowsRestartNote,
 } from "../utils/windowsPatching";
 import ModalPortal from "./ui/ModalPortal";
 
@@ -1558,7 +1559,7 @@ export default function PatchWizard({
 			</div>
 			<p className="text-xs text-secondary-600 dark:text-secondary-400">
 				{windowsPatchAllSummary(windowsScope)}
-				{scopeValid ? ` ${RESTART_NOT_AUTOMATIC}` : ""}
+				{scopeValid ? ` ${RESTART_MAY_BE_NEEDED}` : ""}
 			</p>
 		</div>
 	);
@@ -2791,7 +2792,7 @@ export default function PatchWizard({
 										{hostIsPatchAll ? (
 											<div className="px-4 py-3 bg-white dark:bg-secondary-800 text-sm text-secondary-700 dark:text-secondary-300">
 												{runWindowsScope
-													? `${windowsPatchAllSummary(runWindowsScope)} ${RESTART_NOT_AUTOMATIC}`
+													? `${windowsPatchAllSummary(runWindowsScope)} ${windowsRestartNote(rebootFor(target).value)}`
 													: "All pending system package updates on this host will be installed."}
 											</div>
 										) : (

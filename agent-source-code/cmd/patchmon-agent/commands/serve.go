@@ -1991,6 +1991,7 @@ func connectOnce(out chan<- wsMsg, backoff *time.Duration) (connected bool, err 
 				for _, t := range rejected {
 					logger.WithFields(logutil.SanitizeMap(map[string]interface{}{"kind": t.Kind, "id": t.ID})).Warn("Invalid target in run_patch")
 				}
+				req.RebootAfterPatch = payload.RebootAfterPatch
 				parseErr := ""
 				if err != nil {
 					parseErr = err.Error()
@@ -2989,22 +2990,26 @@ func runPatch(patchRunID, patchType string, packageNames []string, dryRun bool, 
 	// Post-patch inventory report: runs after success AND after user-triggered
 	// stop (a cancelled run may leave packages in a partially-changed state).
 	if !dryRun && (wasStopped || stepErr == nil) {
-		logger.Info("Sending post-patch report to refresh package lists...")
-		reportDone := make(chan error, 1)
-		go func() { reportDone <- sendReport(false) }()
-		select {
-		case err := <-reportDone:
-			if err != nil {
-				logger.WithError(err).Warn("Post-patch report failed")
-			} else {
-				logger.Info("Post-patch report sent successfully")
-			}
-		case <-time.After(2 * time.Minute):
-			logger.Warn("Post-patch report timed out after 2 minutes; will retry on next scheduled report")
-		}
+		sendPostPatchReport()
 	}
 
 	return maybeRebootAfterPatch(context.Background(), patchRunID, pkgManager, dryRun, wasStopped, stepErr, rebootRequested, completionAck, rebootRuntimePreflight(pkgManager), nil)
+}
+
+var sendPostPatchReport = func() {
+	logger.Info("Sending post-patch report to refresh package lists...")
+	reportDone := make(chan error, 1)
+	go func() { reportDone <- sendReport(false) }()
+	select {
+	case err := <-reportDone:
+		if err != nil {
+			logger.WithError(err).Warn("Post-patch report failed")
+		} else {
+			logger.Info("Post-patch report sent successfully")
+		}
+	case <-time.After(2 * time.Minute):
+		logger.Warn("Post-patch report timed out after 2 minutes; will retry on next scheduled report")
+	}
 }
 
 // The final stage gets its own deadline, started after the run: a run lasts far longer.
@@ -3078,34 +3083,19 @@ func runPatchWindows(patchRunID string, req packages.WindowsPatchRequest, parseE
 	}
 	finalCtx, finalCancel := context.WithTimeout(context.Background(), windowsFinalTimeout)
 	defer finalCancel()
-	finalErr := httpClient.SendPatchFinal(finalCtx, patchRunID, res.Stage, fullOutput.String(), res.ErrorMessage, reboot)
+	ack, finalErr := httpClient.SendPatchFinal(finalCtx, patchRunID, res.Stage, fullOutput.String(), res.ErrorMessage, reboot)
 	if finalErr != nil {
 		logger.WithError(finalErr).Warn("Failed to send Windows patch output to server")
 	}
 
 	if !req.DryRun {
-		logger.Info("Sending post-patch report to refresh package lists...")
-		reportDone := make(chan error, 1)
-		go func() { reportDone <- sendReport(false) }()
-		select {
-		case err := <-reportDone:
-			if err != nil {
-				logger.WithError(err).Warn("Post-patch report failed")
-			} else {
-				logger.Info("Post-patch report sent successfully")
-			}
-		case <-time.After(2 * time.Minute):
-			logger.Warn("Post-patch report timed out after 2 minutes; will retry on next scheduled report")
-		}
+		sendPostPatchReport()
 	}
 
-	switch {
-	case wasStopped:
-		return errPatchRunStopped
-	case stageErr != nil:
-		return stageErr
+	if finalErr != nil && !wasStopped && stageErr == nil {
+		return finalErr
 	}
-	return finalErr
+	return maybeRebootAfterPatch(context.Background(), patchRunID, windowsPackageManager, req.DryRun, wasStopped, stageErr, req.RebootAfterPatch, ack, rebootRuntimePreflight(windowsPackageManager), nil)
 }
 
 // applyConfig applies a full config update from the server and restarts the service.

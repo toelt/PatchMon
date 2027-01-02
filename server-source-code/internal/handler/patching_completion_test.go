@@ -162,6 +162,7 @@ func TestRebootRequiredSignal(t *testing.T) {
 	tests := []struct {
 		name          string
 		osType        string
+		stage         string
 		reboot        bool
 		required      bool
 		wantOnEnd     int
@@ -172,15 +173,22 @@ func TestRebootRequiredSignal(t *testing.T) {
 		{name: "Ubuntu, reboot off, not needed", osType: "ubuntu"},
 		{name: "Ubuntu, reboot on, needed", osType: "ubuntu", reboot: true, required: true, wantOnBlocked: 1},
 		{name: "Ubuntu, reboot on, not needed", osType: "ubuntu", reboot: true},
+		{name: "Windows, reboot on, needed", osType: "windows", reboot: true, required: true, wantOnBlocked: 1},
+		{name: "Windows, reboot on, needed, run failed", osType: "windows", stage: "failed", reboot: true, required: true, wantOnEnd: 1, wantOnBlocked: 1},
+		{name: "Windows, reboot on, not needed, run failed", osType: "windows", stage: "failed", reboot: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPatchRunRebootFixture(t, false)
-			apt, version := "apt", MinRebootAfterPatchAgentVersion
+			apt, version := "apt", MinRebootAfterPatchWindowsAgentVersion
+			stage := tc.stage
+			if stage == "" {
+				stage = "completed"
+			}
 			f.setHostMetadata(t, tc.osType, &apt, &version)
 			queued := f.captureRebootRequired(t)
 			runID := f.trigger(t, map[string]interface{}{"reboot_after_patch": tc.reboot})
-			f.postAgentStage(t, runID, map[string]interface{}{"stage": "completed", "output": "done", "reboot_required": tc.required})
+			f.postAgentStage(t, runID, map[string]interface{}{"stage": stage, "output": "done", "reboot_required": tc.required})
 			if got := queued(); got != tc.wantOnEnd {
 				t.Fatalf("signals after completion = %d, want %d", got, tc.wantOnEnd)
 			}
@@ -188,9 +196,24 @@ func TestRebootRequiredSignal(t *testing.T) {
 			if got := queued(); got != tc.wantOnBlocked {
 				t.Fatalf("signals after a blocked reboot = %d, want %d", got, tc.wantOnBlocked)
 			}
-			if run := f.getRun(t, runID); run.Status != "completed" || run.ErrorMessage != nil {
+			if run := f.getRun(t, runID); run.Status != stage || (stage == "completed" && run.ErrorMessage != nil) {
 				t.Fatalf("a blocked reboot changed the run: status %q, error %v", run.Status, run.ErrorMessage)
 			}
 		})
+	}
+}
+
+func TestStoppedWindowsRunSignalsNeededReboot(t *testing.T) {
+	f := newPatchRunRebootFixture(t, false)
+	manager, version := "windows", MinRebootAfterPatchWindowsAgentVersion
+	f.setHostMetadata(t, "windows", &manager, &version)
+	queued := f.captureRebootRequired(t)
+	runID := f.trigger(t, map[string]interface{}{"reboot_after_patch": true})
+	if _, err := f.runs.Cancel(context.Background(), runID, "Cancelled by user"); err != nil {
+		t.Fatal(err)
+	}
+	f.postAgentStage(t, runID, map[string]interface{}{"stage": "cancelled", "reboot_required": true})
+	if got := queued(); got != 1 {
+		t.Fatalf("signals after a stopped run = %d, want 1", got)
 	}
 }

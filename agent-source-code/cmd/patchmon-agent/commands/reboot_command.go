@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -16,11 +18,38 @@ type rebootCommandRunner func(ctx context.Context, name string, args ...string) 
 var (
 	systemdRunDir = "/run/systemd/system"
 	openrcRunDir  = "/run/openrc"
+
+	runRebootCommand rebootCommandRunner = execRebootCommand
+)
+
+const (
+	windowsRebootDelaySeconds = 60
+	windowsRebootMessage      = "PatchMon is restarting this computer in 60 seconds. Save your work now."
+	windowsRebootReason       = "p:2:17"
 )
 
 var errUnknownInit = errors.New("neither systemd nor OpenRC is running on this host")
 
+func execRebootCommand(ctx context.Context, name string, args ...string) error {
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if detail := strings.TrimSpace(string(out)); err != nil && detail != "" {
+		return fmt.Errorf("%w: %s", err, detail)
+	}
+	return err
+}
+
+func windowsShutdownPath() string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return filepath.Join(root, "System32", "shutdown.exe")
+}
+
 func rebootCommand() []string {
+	if hostOS == "windows" {
+		return []string{windowsShutdownPath(), "/r", "/t", strconv.Itoa(windowsRebootDelaySeconds), "/d", windowsRebootReason, "/c", windowsRebootMessage}
+	}
 	if !isDir(systemdRunDir) && isDir(openrcRunDir) {
 		return []string{"reboot"}
 	}
@@ -33,7 +62,7 @@ func isDir(path string) bool {
 }
 
 func checkRebootCommand() error {
-	if !isDir(systemdRunDir) && !isDir(openrcRunDir) {
+	if hostOS != "windows" && !isDir(systemdRunDir) && !isDir(openrcRunDir) {
 		return errUnknownInit
 	}
 	name := rebootCommand()[0]
@@ -43,14 +72,12 @@ func checkRebootCommand() error {
 	return nil
 }
 
-// rebootHost requests a host reboot through systemd or OpenRC. A nil runner uses
-// os/exec directly. Command success only means the request was accepted; it does
+// rebootHost requests a host reboot through systemd, OpenRC or Windows' shutdown.exe.
+// A nil runner uses runRebootCommand. Command success only means the request was accepted; it does
 // not prove that the host subsequently restarted.
 func rebootHost(ctx context.Context, runner rebootCommandRunner) error {
 	if runner == nil {
-		runner = func(ctx context.Context, name string, args ...string) error {
-			return exec.CommandContext(ctx, name, args...).Run()
-		}
+		runner = runRebootCommand
 	}
 	command := rebootCommand()
 	if err := runner(ctx, command[0], command[1:]...); err != nil {

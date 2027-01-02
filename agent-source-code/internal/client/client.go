@@ -440,35 +440,14 @@ func (c *Client) SendPatchOutput(ctx context.Context, patchRunID, stage, output,
 }
 
 // SendPatchFinal sends a terminal patch stage, with the run's restart state when it is known.
-func (c *Client) SendPatchFinal(ctx context.Context, patchRunID, stage, output, errorMessage string, rebootRequired *bool) error {
+func (c *Client) SendPatchFinal(ctx context.Context, patchRunID, stage, output, errorMessage string, rebootRequired *bool) (PatchCompletionAck, error) {
+	var ack PatchCompletionAck
 	body := map[string]interface{}{"stage": stage}
 	if output != "" {
 		body["output"] = output
 	}
 	if errorMessage != "" {
 		body["error_message"] = errorMessage
-	}
-	if rebootRequired != nil {
-		body["reboot_required"] = *rebootRequired
-	}
-	url := fmt.Sprintf("%s/api/%s/patching/runs/%s/output", c.config.PatchmonServer, c.config.APIVersion, patchRunID)
-	return c.postPatchJSON(ctx, url, body, "patch output")
-}
-
-// PatchCompletionAck is the server's authoritative response to a completed
-// report. Missing fields in an older server's response fail closed to false.
-type PatchCompletionAck struct {
-	Completed        bool `json:"completed"`
-	RebootAfterPatch bool `json:"reboot_after_patch"`
-}
-
-// SendPatchCompleted reports a successful real patch run and returns the
-// server's confirmation of its terminal state and saved reboot preference.
-func (c *Client) SendPatchCompleted(ctx context.Context, patchRunID, output string, rebootRequired *bool) (PatchCompletionAck, error) {
-	var ack PatchCompletionAck
-	body := map[string]interface{}{"stage": "completed"}
-	if output != "" {
-		body["output"] = output
 	}
 	if rebootRequired != nil {
 		body["reboot_required"] = *rebootRequired
@@ -491,6 +470,19 @@ func (c *Client) SendPatchCompleted(ctx context.Context, patchRunID, output stri
 		return ack, fmt.Errorf("decode patch completion response: %w", err)
 	}
 	return ack, nil
+}
+
+// PatchCompletionAck is the server's authoritative response to a completed
+// report. Missing fields in an older server's response fail closed to false.
+type PatchCompletionAck struct {
+	Completed        bool `json:"completed"`
+	RebootAfterPatch bool `json:"reboot_after_patch"`
+}
+
+// SendPatchCompleted reports a successful real patch run and returns the
+// server's confirmation of its terminal state and saved reboot preference.
+func (c *Client) SendPatchCompleted(ctx context.Context, patchRunID, output string, rebootRequired *bool) (PatchCompletionAck, error) {
+	return c.SendPatchFinal(ctx, patchRunID, "completed", output, "", rebootRequired)
 }
 
 // SendPatchRunItems reports per-update and per-app results for a patch run.

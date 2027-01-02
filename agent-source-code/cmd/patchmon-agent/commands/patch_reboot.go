@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"time"
 
@@ -15,16 +16,19 @@ const (
 	rebootCommandTimeout  = 30 * time.Second
 	rebootCommandAttempts = 3
 	stageRebootBlocked    = "reboot_blocked"
+	windowsPackageManager = "windows"
 )
 
 var (
 	packageLockNotice   = 5 * time.Minute
 	rebootRetryInterval = time.Minute
+	rebootStillUpAfter  = 10 * time.Minute
+	hostOS              = runtime.GOOS
 	acquirePackageLock  = acquireHostPackageLock
 	reportRebootBlocked = sendRebootBlocked
 )
 
-var rebootPackageManagers = []string{"apt", "dnf", "yum", "zypper", "apk", "pacman"}
+var rebootPackageManagers = []string{"apt", "dnf", "yum", "zypper", "apk", "pacman", windowsPackageManager}
 
 func supportsRebootAfterPatch(packageManager string) bool {
 	return slices.Contains(rebootPackageManagers, packageManager)
@@ -108,6 +112,10 @@ func rebootAfterPatchRun(ctx context.Context, patchRunID, packageManager string,
 		cancel()
 		if err == nil {
 			log.Info("Reboot requested after patch run")
+			watchAcceptedReboot(func() {
+				log.Warn("The host has not rebooted after the patch run, accepting patch runs again")
+				reportRebootBlocked(patchRunID, fmt.Sprintf("the host was still running %d minutes after the reboot was requested", int(rebootStillUpAfter.Minutes())))
+			})
 			return true
 		}
 		log.WithError(err).WithField("attempt", attempt).Error("Patch run completed but reboot failed")
@@ -118,6 +126,16 @@ func rebootAfterPatchRun(ctx context.Context, patchRunID, packageManager string,
 		}
 		time.Sleep(rebootRetryInterval)
 	}
+}
+
+func watchAcceptedReboot(stillUp func()) {
+	if hostOS != "windows" {
+		return
+	}
+	time.AfterFunc(rebootStillUpAfter, func() {
+		releaseReboot()
+		stillUp()
+	})
 }
 
 func waitForPackageLock(ctx context.Context, patchRunID, packageManager string) (release func(), err error) {

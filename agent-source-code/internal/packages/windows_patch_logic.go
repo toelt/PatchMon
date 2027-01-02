@@ -89,11 +89,12 @@ func ValidWindowsPatchTarget(t WindowsPatchTarget) bool {
 
 // WindowsPatchRequest describes one Windows patch run.
 type WindowsPatchRequest struct {
-	PatchAll       bool
-	DryRun         bool
-	IncludeUpdates bool
-	IncludeApps    bool
-	Targets        []WindowsPatchTarget
+	PatchAll         bool
+	DryRun           bool
+	IncludeUpdates   bool
+	IncludeApps      bool
+	Targets          []WindowsPatchTarget
+	RebootAfterPatch bool
 }
 
 // WindowsPatchHooks connects the runner to the agent's output stream, item endpoint and stop flag.
@@ -1155,12 +1156,22 @@ func (r *windowsPatchRun) run(runCtx, stopCtx context.Context) WindowsPatchResul
 	if len(res.Items) == 0 && len(r.runErrors) == 0 {
 		r.out("Nothing to install\n")
 	}
-	if res.RebootRequired {
-		r.out("\n[Restart required] A restart is required to finish installing updates. PatchMon does not restart the host.\n")
-	}
 	res.Stage, res.ErrorMessage = finalWindowsStage(res.Items, r.runErrors, r.stopped(), r.req.DryRun)
+	if res.RebootRequired {
+		r.out("\n[Restart required] A restart is required to finish installing updates. %s\n", restartOutlook(r.req.RebootAfterPatch, res.Stage))
+	}
 	r.post(r.items...)
 	return res
+}
+
+func restartOutlook(rebootAfterPatch bool, stage string) string {
+	switch {
+	case !rebootAfterPatch:
+		return "PatchMon does not restart the host."
+	case stage != "completed":
+		return "PatchMon does not restart the host, because the run did not complete."
+	}
+	return "PatchMon restarts the host after this run."
 }
 
 func (r *windowsPatchRun) failWUATargets(wuaIDs []string, status, message string) {

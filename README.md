@@ -11,8 +11,9 @@ here. Version numbers from 2.2.0 onwards are the fork's own.
 
 - An opt-in reboot after every successful real patch run, set as a patch policy default or chosen per host in the patch wizard. Dry
   runs, failed runs and stopped runs never reboot.
-- Works on Linux hosts patched with `apt`, `dnf`, `yum`, `zypper`, `apk` or `pacman`, with systemd or OpenRC.
-- Needs agent 2.2.0 or later on Ubuntu and 2.3.0 or later on other distributions.
+- Works on Linux hosts patched with `apt`, `dnf`, `yum`, `zypper`, `apk` or `pacman`, with systemd or OpenRC, and on Windows hosts.
+- Needs agent 2.2.0 or later on Ubuntu, 2.3.0 or later on other Linux distributions and 2.4.0 or later on Windows.
+- On Windows, logged-in users get a 60-second warning before the restart.
 - The agent waits for the package manager to finish before it reboots. After five minutes of waiting, a host that needs the restart
   raises **Reboot Required**.
 - A reboot waits for other patch runs on the host, and is cancelled if one of them fails or is stopped. New runs are refused once the
@@ -22,6 +23,8 @@ here. Version numbers from 2.2.0 onwards are the fork's own.
 
 > **Upgrading to 2.3.0:** a policy with **Reboot after patching** enabled used to skip the reboot on hosts other than Ubuntu. Those
 > hosts do reboot once their agent is 2.3.0 or later.
+>
+> **Upgrading to 2.4.0:** the same applies to Windows hosts once their agent is 2.4.0 or later.
 
 Details are in the [Admin Guide](docs/patchmon-admin-guide.md), section "Reboot after patching".
 
@@ -50,11 +53,13 @@ A patch run followed by a real reboot, on virtual machines:
 | Alpine 3.25 | `apk` |
 | Arch Linux | `pacman` |
 
-`yum` (RHEL 7, CentOS 7) has only been tested in a container, without a reboot.
+`yum` (RHEL 7, CentOS 7) has only been tested in a container, without a reboot. Reboot after patching on Windows has
+not been tested on a real host yet.
 
 ## Known limitations
 
-- FreeBSD and Windows hosts cannot reboot after patching.
+- FreeBSD hosts cannot reboot after patching.
+- On Windows, an installer started in the last moment before the reboot is not blocked.
 - PatchMon has no recurring schedule: someone still starts each patch run. A policy only decides when that run fires.
 - A **Reboot Required** alert stays open after the host has rebooted.
 - The reboot is lost if the agent restarts while waiting for the package manager, and is skipped if the server does not confirm the

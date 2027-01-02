@@ -49,8 +49,16 @@ export const patchErrorMessage = (err, fallback = "Request failed") => {
 export const FEATURE_UPGRADE_WARNING =
 	"Feature upgrades download several GB, can take over an hour and need one or more restarts to finish.";
 
-export const RESTART_NOT_AUTOMATIC =
-	"The host may need a restart afterwards. PatchMon does not restart it.";
+export const RESTART_MAY_BE_NEEDED = "The host may need a restart afterwards.";
+
+export const windowsRestartNote = (reboot) => {
+	if (reboot === true) {
+		return "PatchMon restarts the host after a successful run. Logged-in users get a 60-second warning, then open applications are closed.";
+	}
+	return reboot === false
+		? `${RESTART_MAY_BE_NEEDED} PatchMon does not restart it.`
+		: RESTART_MAY_BE_NEEDED;
+};
 
 export const RESTART_REQUIRED_BANNER =
 	"A restart is required to finish installing updates.";
